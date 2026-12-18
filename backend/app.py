@@ -706,10 +706,10 @@ def consent_public(c: CallConsent | None, child_id: int = 0) -> dict:
 
 
 def call_can_auto_accept(c: CallConsent | None, call_type: str) -> bool:
-    return bool(
-        c and c.enabled and c.permissions_granted and
-        (c.audio if call_type == "audio" else c.video)
-    )
+    # Il consenso esplicito al microfono copre sia le chiamate audio sia
+    # l'ascolto ambientale; il video richiede anche il consenso alla camera.
+    media_allowed = c.audio if call_type in ("audio", "ambient") else c.video
+    return bool(c and c.enabled and c.permissions_granted and media_allowed)
 
 
 def expire_calls(db: Session, family_id: int | None = None):
@@ -843,7 +843,7 @@ class DeviceTokenIn(BaseModel):
 
 class CallRequestIn(BaseModel):
     child_id: int
-    type: str  # audio|video|ambient (ambient requires per-session child acceptance)
+    type: str  # audio|video|ambient (ambient is covered by the one-time microphone consent)
     reason: str = ""
     max_minutes: int = 5
 
@@ -2284,7 +2284,7 @@ def request_call(payload: CallRequestIn, db: Session = Depends(get_db), auth: Au
     # Android risultano concessi, la verifica parte senza chiedere di nuovo
     # all'utente. In caso contrario resta il flusso con ACCETTA/RIFIUTA.
     consent = _consent_for(db, child.id)
-    auto = payload.type != "ambient" and call_can_auto_accept(consent, payload.type)
+    auto = call_can_auto_accept(consent, payload.type)
     status = "accepted" if auto else "pending"
     c = CallSession(
         family_id=auth.family_id, child_id=child.id, requested_by=auth.user_id,
@@ -2296,7 +2296,7 @@ def request_call(payload: CallRequestIn, db: Session = Depends(get_db), auth: Au
     )
     db.add(c); db.flush()
     if auto:
-        title = "Richiesta ascolto ambientale" if payload.type == "ambient" else f"Verifica {payload.type} avviata"
+        title = "Ascolto ambientale avviato" if payload.type == "ambient" else f"Verifica {payload.type} avviata"
         body = (payload.reason or "Verifica familiare")[:180] + " · consenso già dato, indicatore visibile"
         kind = "call_status"
         data = {"call_id": c.id, "call_type": payload.type, "call_status": "accepted"}
