@@ -123,9 +123,9 @@ class ParentalControlActivity : BaseNavActivity() {
         doAsync({ ApiClient.get(this, "/calls/consent?child_id=$selectedChildId") }) { consentRes ->
             status.text = ""
             val consent = if (consentRes.ok) consentRes.json() else JSONObject()
-            // Il consenso microfono copre audio e ascolto ambientale; il video ha il proprio consenso.
+            // Audio, ascolto ambientale e video hanno consensi distinti, concessi una sola volta.
             val consentOk = consent.optBoolean("enabled", false) && consent.optBoolean("permissions_granted", false) &&
-                (if (type == "video") consent.optBoolean("video", false) else consent.optBoolean("audio", false))
+                (when (type) { "video" -> consent.optBoolean("video", false); "ambient" -> consent.optBoolean("ambient", false); else -> consent.optBoolean("audio", false) })
             if (consentOk) {
                 // Consenso già dato una volta: avvia direttamente senza richiesta manuale.
                 doAsync({
