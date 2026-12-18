@@ -102,3 +102,32 @@ def test_one_time_consent_is_type_specific(client):
         "child_id": child_id, "type": "audio",
     }).json()
     assert audio2["status"] == "pending"
+
+
+def test_ambient_audio_always_requires_per_session_acceptance_and_revocation_ends_it(client):
+    admin, child_token, child_id = register_family(client, "ambient-explicit@test.local")
+
+    # Il consenso generale al microfono non autorizza l'avvio ambientale automatico.
+    assert client_patch(client, child_token, child_id, True, True, audio=True, video=False).status_code == 200
+    requested = client.post("/calls/request", headers=auth(admin), json={
+        "child_id": child_id, "type": "ambient", "reason": "Verifica ambiente",
+        "max_minutes": 2,
+    })
+    assert requested.status_code == 201, requested.text
+    call = requested.json()
+    assert call["status"] == "pending"
+
+    # Solo il dispositivo del figlio può accettare la sessione ambientale.
+    assert client.post(f"/calls/{call['id']}/respond", headers=auth(admin),
+                       json={"action": "accept"}).status_code == 403
+    accepted = client.post(f"/calls/{call['id']}/respond", headers=auth(child_token),
+                           json={"action": "accept"})
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["status"] == "accepted"
+
+    # Revocare il consenso dal dispositivo figlio chiude anche la sessione già attiva.
+    revoked = client_patch(client, child_token, child_id, False, False)
+    assert revoked.status_code == 200, revoked.text
+    ended = client.get(f"/calls/{call['id']}", headers=auth(admin))
+    assert ended.status_code == 200
+    assert ended.json()["status"] == "ended"
