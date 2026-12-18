@@ -3,7 +3,6 @@ package com.intelligame.bank
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -130,19 +129,12 @@ class CallSessionActivity : AppCompatActivity() {
     }
 
     private fun onAccept() {
-        val missing = missingRequiredPermissions()
+        val missing = missingMediaPermissions()
         if (missing.isNotEmpty()) {
             ActivityCompat.requestPermissions(this, missing.toTypedArray(), 77)
             return
         }
         respond("accept")
-    }
-
-    private fun requiredPermissions(): List<String> {
-        val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
-        if (callType == "video") perms.add(Manifest.permission.CAMERA)
-        if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
-        return perms
     }
 
     private fun hasMediaPermissions(): Boolean {
@@ -151,7 +143,10 @@ class CallSessionActivity : AppCompatActivity() {
         return true
     }
 
-    private fun missingRequiredPermissions(): List<String> = requiredPermissions().filter {
+    private fun missingMediaPermissions(): List<String> = listOf(
+        Manifest.permission.RECORD_AUDIO,
+        if (callType == "video") Manifest.permission.CAMERA else null
+    ).filterNotNull().filter {
         ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
     }
 
@@ -162,7 +157,7 @@ class CallSessionActivity : AppCompatActivity() {
             return
         }
         when (requestCode) {
-            77 -> if (missingRequiredPermissions().isEmpty()) respond("accept")
+            77 -> if (missingMediaPermissions().isEmpty()) respond("accept")
             78, 82 -> startMediaAndPeer()
         }
     }
@@ -203,10 +198,10 @@ class CallSessionActivity : AppCompatActivity() {
                         "pending" -> if (role == "admin") status("In attesa che $childName accetti...")
                         "accepted" -> {
                             if (startedAtMs == 0L) startedAtMs = System.currentTimeMillis()
-                            if (!startedMedia && missingRequiredPermissions().isEmpty()) startMediaAndPeer()
+                            if (!startedMedia && missingMediaPermissions().isEmpty()) startMediaAndPeer()
                             else if (!startedMedia) {
                                 status("Accettata. Concedi i permessi per avviare la verifica.")
-                                ActivityCompat.requestPermissions(this, missingRequiredPermissions().toTypedArray(), 82)
+                                ActivityCompat.requestPermissions(this, missingMediaPermissions().toTypedArray(), 82)
                             }
                         }
                         "rejected", "cancelled", "expired", "ended" -> {
@@ -446,8 +441,8 @@ class CallSessionActivity : AppCompatActivity() {
         for (c in list) try { conn.addIceCandidate(c) } catch (_: Exception) {}
     }
 
-    private fun sendSignal(kind: String, payload: String) {
-        if (ended) return
+    private fun sendSignal(kind: String, payload: String, force: Boolean = false) {
+        if (ended && !force) return
         thread { ApiClient.postJson(this, "/calls/$callId/signal", JSONObject().put("kind", kind).put("payload", payload)) }
     }
 
@@ -456,9 +451,9 @@ class CallSessionActivity : AppCompatActivity() {
             finish()
             return
         }
-        ended = true
         status("Chiusura sessione...")
-        sendSignal("hangup", "")
+        sendSignal("hangup", "", force = true)
+        ended = true
         thread {
             try { ApiClient.postJson(this, "/calls/$callId/respond", JSONObject().put("action", action)) } catch (_: Exception) {}
         }

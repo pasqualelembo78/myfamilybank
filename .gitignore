@@ -12,6 +12,7 @@ keystore.properties
 *.jks
 *.pem
 *.key
+google-services.json
 .env
 backend/.env
 backend/.env.*

@@ -27,6 +27,8 @@ open class BaseNavActivity : AppCompatActivity() {
             finish()
             return false
         }
+        FcmHelper.ensureNotificationPermission(this)
+        FcmHelper.registerToken(this)
         return true
     }
 

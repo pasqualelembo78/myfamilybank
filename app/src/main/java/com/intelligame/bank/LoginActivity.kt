@@ -75,6 +75,8 @@ class LoginActivity : AppCompatActivity() {
                         return@doAsync
                     }
                     SessionManager.saveSession(this, j)
+                    FcmHelper.ensureNotificationPermission(this)
+                    FcmHelper.registerToken(this)
                     goHome()
                 } else {
                     status.setTextColor(Color.parseColor("#FF8A80"))
@@ -141,7 +143,12 @@ class LoginActivity : AppCompatActivity() {
             }
             st.setTextColor(Color.parseColor(UiKit.TEXT_DIM)); st.text = "Creazione..."
             doAsync({ ApiClient.postJson(this, "/auth/register", payload) }) { res ->
-                if (res.ok) { SessionManager.saveSession(this, res.json()); goHome() }
+                if (res.ok) {
+                    SessionManager.saveSession(this, res.json())
+                    FcmHelper.ensureNotificationPermission(this)
+                    FcmHelper.registerToken(this)
+                    goHome()
+                }
                 else { st.setTextColor(Color.parseColor("#FF8A80")); st.text = res.message() }
             }
         })

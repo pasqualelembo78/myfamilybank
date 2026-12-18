@@ -48,8 +48,14 @@ La build release usa HTTPS-only (`usesCleartextTraffic=false`) e il backend rest
 ## Configurazione produzione
 
 - `JWT_SECRET` deve essere presente e sicuro; il backend fa fail closed senza un valore valido.
-- Per chiamate affidabili dietro NAT configurare TURN con credenziali temporanee; senza TURN il client usa solo STUN di fallback.
-- Per notifiche push FCM servono `google-services.json` per le due varianti e `FCM_SERVER_KEY`; senza credenziali le richieste sono visibili solo tramite polling in app.
+- TURN è servito da Coturn su `mail.mevacoin.com`: porte `3478/tcp+udp`, `5349/tcp` (TLS), relay `49152-49252/tcp+udp`; il firewall è limitato a IP pubblico, porte TURN e porta 22.
+- Il backend genera credenziali TURN temporanee con HMAC-SHA1 e `TURN_TTL_SECONDS` (default 3600). Il secret è in `/etc/myfamilybank/turn_secret`, fuori dal repository; `TURN_SECRET_FILE` punta a quel file.
+- `STUN_URLS` e `TURN_URLS` in `backend/.env` sono restituiti da `GET /calls/config`; `/etc/turnserver.conf` usa `use-auth-secret`, `static-auth-secret`, realm `mail.mevacoin.com` e certificati Let's Encrypt.
+- Il rinnovo TLS copia i certificati in `/etc/coturn/certs` tramite `/etc/letsencrypt/renewal-hooks/deploy/myfamilybank-coturn.sh` e ricarica Coturn.
+- Firebase Cloud Messaging è integrato con `firebase-messaging`, `MfbFirebaseMessagingService`, registro token e notifiche con dati `kind`, `call_id`, `call_type`, `call_status`. Il polling in app resta il fallback.
+- Per attivare FCM: sostituire i file `app/src/user/google-services.json` e `app/src/admin/google-services.json` generati dai placeholder con la configurazione reale dei due package, impostare `FCM_ENABLED=true` nella build e configurare `FCM_PROJECT_ID` e `FCM_SERVICE_ACCOUNT_JSON` (oppure `FCM_SERVER_KEY` solo come fallback legacy) in `backend/.env`.
+- I file `google-services.json` reali e il service account Firebase non devono essere committati; i placeholder sono in `google-services.example.json` per flavor e vengono copiati automaticamente se i file reali mancano.
+- Il backend invia notifiche HTTP v1 con service account JWT RS256 quando `FCM_SERVICE_ACCOUNT_JSON` è un percorso valido; senza credenziali FCM le notifiche non vengono inviate e il polling resta attivo.
 - Non esporre porte di segnalazione o TURN senza autenticazione.
 
 ## Verifica
@@ -57,13 +63,17 @@ La build release usa HTTPS-only (`usesCleartextTraffic=false`) e il backend rest
 Verificato in questa branch:
 
 - `python3 -m py_compile backend/app.py`
+- `python3 -m pytest backend/tests -q`: 4 test superati (approvazione attività su tutte le modalità con singolo credito, flusso chiamata con consenso/ruoli/segnali/chiusura, rifiuto/annullamento e credenziali TURN temporanee, payload FCM).
+- `./gradlew assembleUserDebug assembleAdminDebug --stacktrace`
 - `./build.sh --backend-only --restart`
 - `./build.sh --apk-only` con APK firmati e verificati per entrambe le varianti.
 - Smoke test API con DB temporaneo: `config`, richiesta, ruoli, accettazione, segnali e chiusura.
+- Coturn attivo e raggiungibile su `3478/tcp+udp` e `5349/tcp`, certificato TLS valido per `mail.mevacoin.com`, test client con credenziali temporanee riuscito.
+- `GET /calls/config` restituisce TURN URLs e username temporaneo con scadenza futura.
 
 Da verificare prima del rilascio operativo:
 
+- Credenziali FCM reali per admin e figlio, abilitazione `FCM_ENABLED=true` e test push su dispositivo con schermo spento.
 - Test end-to-end su due dispositivi Android reali, Wi-Fi e mobile, rifiuto, scadenza, revoca permessi, disconnessione, terminazione da entrambi i lati e isolamento tra famiglie.
-- Configurazione TURN e, se richiesta, migrazione FCM a HTTP v1.
 
 Nessuna registrazione, attivazione invisibile o riattivazione automatica è prevista.

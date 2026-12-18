@@ -1,12 +1,16 @@
+import base64
+import hashlib
+import hmac
 import json
 import os
 import secrets
 import threading
 import time
+import urllib.parse
+import urllib.request
 from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
-import urllib.request
 
 import jwt
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
@@ -471,35 +475,96 @@ def audit(db: Session, auth: Auth, action: str, target: str = "", detail: dict |
     ))
 
 
+_fcm_lock = threading.Lock()
+_fcm_access_cache = {"token": "", "expires": 0}
+
+
+def _fcm_access_token() -> str:
+    now = int(time.time())
+    with _fcm_lock:
+        if _fcm_access_cache["token"] and _fcm_access_cache["expires"] > now + 60:
+            return _fcm_access_cache["token"]
+        path = os.environ.get("FCM_SERVICE_ACCOUNT_JSON", "").strip()
+        if not path or not Path(path).exists():
+            return ""
+        try:
+            info = json.loads(Path(path).read_text(encoding="utf-8"))
+            claim = {
+                "iss": info["client_email"],
+                "scope": "https://www.googleapis.com/auth/firebase.messaging",
+                "aud": info.get("token_uri", "https://oauth2.googleapis.com/token"),
+                "iat": now,
+                "exp": now + 3600,
+            }
+            assertion = jwt.encode(claim, info["private_key"], algorithm="RS256")
+            body = urllib.parse.urlencode({
+                "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                "assertion": assertion,
+            }).encode()
+            req = urllib.request.Request(
+                info.get("token_uri", "https://oauth2.googleapis.com/token"), data=body,
+                headers={"Content-Type": "application/x-www-form-urlencoded"})
+            result = json.loads(urllib.request.urlopen(req, timeout=10).read())
+            _fcm_access_cache["token"] = result["access_token"]
+            _fcm_access_cache["expires"] = now + int(result.get("expires_in", 3600))
+            return _fcm_access_cache["token"]
+        except Exception:
+            return ""
+
+
 def notify(db: Session, user_id: int, title: str, body: str, family_id: int,
-           kind: str = "info", sender_id: int | None = None, expires_at: datetime | None = None):
+           kind: str = "info", sender_id: int | None = None, expires_at: datetime | None = None,
+           data_extra: dict | None = None):
     n = Notification(family_id=family_id, user_id=user_id, title=title, body=body,
                      kind=kind, sender_id=sender_id, expires_at=expires_at)
     db.add(n)
     db.flush()
-    push_to_user(db, user_id, title, body, {"notification_id": str(n.id), "kind": kind})
+    data = {"notification_id": str(n.id), "kind": kind}
+    if data_extra:
+        data.update({str(k): str(v) for k, v in data_extra.items()})
+    push_to_user(db, user_id, title, body, data)
     return n
 
 
-def push_to_user(db: Session, user_id: int, title: str, body: str, data: dict | None = None):
+def _send_fcm_one(token: str, title: str, body: str, data: dict | None):
+    access = _fcm_access_token()
+    project = os.environ.get("FCM_PROJECT_ID", "").strip()
+    if access and project:
+        payload = json.dumps({
+            "message": {
+                "token": token,
+                "notification": {"title": title, "body": body},
+                "data": {str(k): str(v) for k, v in (data or {}).items()},
+                "android": {"priority": "HIGH"},
+            }
+        }).encode()
+        req = urllib.request.Request(
+            f"https://fcm.googleapis.com/v1/projects/{urllib.parse.quote(project)}/messages:send",
+            data=payload,
+            headers={"Authorization": f"Bearer {access}", "Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=10).read()
+        return
     server_key = os.environ.get("FCM_SERVER_KEY", "").strip()
     if not server_key:
         return
+    payload = json.dumps({
+        "to": token,
+        "priority": "high",
+        "notification": {"title": title, "body": body},
+        "data": data or {},
+    }).encode()
+    req = urllib.request.Request(
+        "https://fcm.googleapis.com/fcm/send", data=payload,
+        headers={"Authorization": f"key={server_key}", "Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=10).read()
+
+
+def push_to_user(db: Session, user_id: int, title: str, body: str, data: dict | None = None):
     tokens = db.execute(select(DeviceToken.token).where(DeviceToken.user_id == user_id)).scalars().all()
+    if not tokens:
+        return
     for tok in tokens:
-        try:
-            payload = json.dumps({
-                "to": tok,
-                "priority": "high",
-                "notification": {"title": title, "body": body},
-                "data": data or {},
-            }).encode()
-            req = urllib.request.Request(
-                "https://fcm.googleapis.com/fcm/send", data=payload,
-                headers={"Authorization": f"key={server_key}", "Content-Type": "application/json"})
-            urllib.request.urlopen(req, timeout=5).read()
-        except Exception:
-            pass
+        threading.Thread(target=_send_fcm_one, args=(tok, title, body, data), daemon=True).start()
 
 
 def call_public(c: CallSession) -> dict:
@@ -507,6 +572,10 @@ def call_public(c: CallSession) -> dict:
         "id": c.id, "child_id": c.child_id, "type": c.type, "reason": c.reason,
         "status": c.status, "created_at": c.created_at.strftime("%d/%m/%Y %H:%M"),
         "expires_at": c.expires_at.strftime("%d/%m/%Y %H:%M:%S"),
+        "accepted_at": c.accepted_at.isoformat() + "Z" if c.accepted_at else None,
+        "consent_at": c.consent_at.isoformat() + "Z" if c.consent_at else None,
+        "ended_at": c.ended_at.isoformat() + "Z" if c.ended_at else None,
+        "ended_by": c.ended_by,
         "max_seconds": c.max_seconds,
     }
 
@@ -1382,9 +1451,24 @@ def register_device(payload: DeviceTokenIn, db: Session = Depends(get_db), auth:
 
 # ───────────────────────── Chiamate / verifica live (consenso esplicito) ─────────────────────────
 
-def _ice_servers():
-    # Configurabile da env. Nessuna credenziale hardcoded.
-    # Esempio: TURN_URLS=turn:host:3478,turns:host:5349 TURN_USER=... TURN_PASS=...
+def _turn_credentials(user_id: int) -> tuple[str, str]:
+    secret_path = os.environ.get("TURN_SECRET_FILE", "").strip()
+    secret = ""
+    if secret_path and Path(secret_path).exists():
+        secret = Path(secret_path).read_text(encoding="utf-8").strip()
+    if not secret:
+        secret = os.environ.get("TURN_SECRET", "").strip()
+    if not secret:
+        return "", ""
+    ttl = max(300, min(int(os.environ.get("TURN_TTL_SECONDS", "3600")), 86400))
+    username = f"{int(time.time()) + ttl}:{user_id}"
+    credential = base64.b64encode(
+        hmac.new(secret.encode("utf-8"), username.encode("utf-8"), hashlib.sha1).digest()
+    ).decode("ascii")
+    return username, credential
+
+
+def _ice_servers(user_id: int | None = None):
     urls = [u.strip() for u in os.environ.get("TURN_URLS", "").split(",") if u.strip()]
     stun = [u.strip() for u in os.environ.get("STUN_URLS", "stun:stun.l.google.com:19302").split(",") if u.strip()]
     servers = []
@@ -1392,10 +1476,15 @@ def _ice_servers():
         servers.append({"urls": stun})
     if urls:
         entry = {"urls": urls}
-        user = os.environ.get("TURN_USER", "").strip()
-        pwd = os.environ.get("TURN_PASS", "").strip()
-        if user: entry["username"] = user
-        if pwd: entry["credential"] = pwd
+        if user_id is not None:
+            user, pwd = _turn_credentials(user_id)
+            if user: entry["username"] = user
+            if pwd: entry["credential"] = pwd
+        else:
+            user = os.environ.get("TURN_USER", "").strip()
+            pwd = os.environ.get("TURN_PASS", "").strip()
+            if user: entry["username"] = user
+            if pwd: entry["credential"] = pwd
         servers.append(entry)
     return servers
 
@@ -1403,7 +1492,7 @@ def _ice_servers():
 @app.get("/calls/config")
 def calls_config(auth: Auth = Depends(current_auth)):
     return {
-        "iceServers": _ice_servers(),
+        "iceServers": _ice_servers(auth.user_id),
         "max_seconds_default": 300,
         "supported": ["audio", "video"],
         "consent_required": True,
@@ -1434,7 +1523,8 @@ def request_call(payload: CallRequestIn, db: Session = Depends(get_db), auth: Au
     )
     db.add(c); db.flush()
     notify(db, child.user_id, f"Richiesta {payload.type}", (payload.reason or "Il genitore richiede una verifica")[:200],
-           auth.family_id, kind="call_request", sender_id=auth.user_id, expires_at=c.expires_at)
+           auth.family_id, kind="call_request", sender_id=auth.user_id, expires_at=c.expires_at,
+           data_extra={"call_id": c.id, "call_type": payload.type, "call_status": "pending"})
     audit(db, auth, "call.request", str(c.id), {"type": payload.type, "child_id": child.id})
     db.commit()
     return call_public(c)
@@ -1498,11 +1588,13 @@ def respond_call(call_id: int, payload: CallRespondIn, db: Session = Depends(get
         if action == "accept":
             c.status = "accepted"; c.accepted_at = now; c.consent_at = now
             c.expires_at = now + timedelta(seconds=c.max_seconds + 60) # window for signaling/session
-            notify(db, c.requested_by, "Chiamata accettata", f"Il figlio ha accettato la richiesta {c.type}.", auth.family_id, kind="call_status")
+            notify(db, c.requested_by, "Chiamata accettata", f"Il figlio ha accettato la richiesta {c.type}.", auth.family_id, kind="call_status",
+                   data_extra={"call_id": c.id, "call_type": c.type, "call_status": "accepted"})
             audit(db, auth, "call.accept", str(c.id))
         else:
             c.status = "rejected"; c.ended_at = now; c.ended_by = auth.user_id
-            notify(db, c.requested_by, "Chiamata rifiutata", f"Richiesta {c.type} rifiutata.", auth.family_id, kind="call_status")
+            notify(db, c.requested_by, "Chiamata rifiutata", f"Richiesta {c.type} rifiutata.", auth.family_id, kind="call_status",
+                   data_extra={"call_id": c.id, "call_type": c.type, "call_status": "rejected"})
             audit(db, auth, "call.reject", str(c.id))
         db.commit(); return call_public(c)
 
@@ -1514,7 +1606,8 @@ def respond_call(call_id: int, payload: CallRespondIn, db: Session = Depends(get
         c.status = "cancelled"; c.ended_at = now; c.ended_by = auth.user_id
         child = db.get(Child, c.child_id)
         if child and child.user_id:
-            notify(db, child.user_id, "Chiamata annullata", "Il genitore ha annullato la richiesta.", auth.family_id, kind="call_status")
+            notify(db, child.user_id, "Chiamata annullata", "Il genitore ha annullato la richiesta.", auth.family_id, kind="call_status",
+                   data_extra={"call_id": c.id, "call_type": c.type, "call_status": "cancelled"})
         audit(db, auth, "call.cancel", str(c.id))
         db.commit(); return call_public(c)
 
@@ -1528,10 +1621,12 @@ def respond_call(call_id: int, payload: CallRespondIn, db: Session = Depends(get
         if auth.is_admin:
             child = db.get(Child, c.child_id)
             if child and child.user_id:
-                notify(db, child.user_id, "Chiamata terminata", "Il genitore ha chiuso la sessione.", auth.family_id, kind="call_status")
+                notify(db, child.user_id, "Chiamata terminata", "Il genitore ha chiuso la sessione.", auth.family_id, kind="call_status",
+                       data_extra={"call_id": c.id, "call_type": c.type, "call_status": "ended"})
         else:
             if c.requested_by:
-                notify(db, c.requested_by, "Chiamata terminata", "Il figlio ha chiuso la sessione.", auth.family_id, kind="call_status")
+                notify(db, c.requested_by, "Chiamata terminata", "Il figlio ha chiuso la sessione.", auth.family_id, kind="call_status",
+                       data_extra={"call_id": c.id, "call_type": c.type, "call_status": "ended"})
         db.add(CallSignal(call_id=c.id, family_id=auth.family_id, sender_role=auth.role, kind="hangup", payload=""))
         audit(db, auth, "call.end", str(c.id))
         db.commit(); return call_public(c)

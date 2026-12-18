@@ -4,6 +4,16 @@ plugins {
 }
 
 def keystorePropsFile = rootProject.file('keystore.properties')
+def fcmUserConfig = file('src/user/google-services.json')
+def fcmAdminConfig = file('src/admin/google-services.json')
+if (!fcmUserConfig.exists()) {
+    copy { from 'src/user/google-services.example.json'; into 'src/user'; rename 'google-services.example.json', 'google-services.json' }
+}
+if (!fcmAdminConfig.exists()) {
+    copy { from 'src/admin/google-services.example.json'; into 'src/admin'; rename 'google-services.example.json', 'google-services.json' }
+}
+def fcmEnabled = System.getenv('FCM_ENABLED')?.toBoolean() ?: project.findProperty('fcmEnabled')?.toBoolean() ?: false
+apply plugin: 'com.google.gms.google-services'
 
 android {
     namespace 'com.intelligame.bank'
@@ -15,6 +25,7 @@ android {
         versionCode 1
         versionName "1.0"
         resConfigs "it", "en"
+        buildConfigField 'boolean', 'FCM_ENABLED', fcmEnabled.toString()
     }
 
     flavorDimensions 'edition'
@@ -81,4 +92,5 @@ dependencies {
     implementation 'androidx.core:core-ktx:1.12.0'
     implementation 'androidx.cardview:cardview:1.0.0'
     implementation 'io.github.webrtc-sdk:android:114.5735.10'
+    implementation 'com.google.firebase:firebase-messaging:24.0.0'
 }
