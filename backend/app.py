@@ -394,6 +394,7 @@ class CallConsent(Base):
     child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
     enabled = Column(Boolean, default=False, nullable=False)
     audio = Column(Boolean, default=True, nullable=False)
+    ambient = Column(Boolean, default=False, nullable=False)
     video = Column(Boolean, default=True, nullable=False)
     permissions_granted = Column(Boolean, default=False, nullable=False)
     granted_at = Column(DateTime, nullable=True)
@@ -415,6 +416,8 @@ def _migrate():
         "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS sender_id INTEGER NULL",
         "ALTER TABLE device_tokens ADD COLUMN IF NOT EXISTS platform VARCHAR(20) NOT NULL DEFAULT 'android'",
         "ALTER TABLE device_tokens ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP NOT NULL DEFAULT NOW()",
+        # Il consenso ambientale resta distinto dal vecchio consenso alle chiamate audio.
+        "ALTER TABLE call_consents ADD COLUMN IF NOT EXISTS ambient BOOLEAN NOT NULL DEFAULT FALSE",
         # GPS: migrazioni additive, i dati esistenti restano invariati.
         "ALTER TABLE location_pings ADD COLUMN IF NOT EXISTS recorded_at TIMESTAMP NULL",
         "ALTER TABLE location_pings ADD COLUMN IF NOT EXISTS speed_mps VARCHAR(32) NULL",
@@ -692,11 +695,12 @@ def _consent_for(db: Session, child_id: int, create: bool = False) -> CallConsen
 
 def consent_public(c: CallConsent | None, child_id: int = 0) -> dict:
     if c is None:
-        return {"child_id": child_id, "enabled": False, "audio": True, "video": True,
+        return {"child_id": child_id, "enabled": False, "audio": True, "ambient": False, "video": True,
                 "permissions_granted": False, "granted_at": None, "revoked_at": None,
                 "updated_at": None, "mode": "one_time"}
     return {
-        "child_id": c.child_id, "enabled": c.enabled, "audio": c.audio, "video": c.video,
+        "child_id": c.child_id, "enabled": c.enabled, "audio": c.audio,
+        "ambient": c.ambient, "video": c.video,
         "permissions_granted": c.permissions_granted,
         "granted_at": c.granted_at.isoformat() + "Z" if c.granted_at else None,
         "revoked_at": c.revoked_at.isoformat() + "Z" if c.revoked_at else None,
@@ -710,7 +714,7 @@ def call_can_auto_accept(c: CallConsent | None, call_type: str) -> bool:
         return False
     # Il consenso esplicito al microfono copre sia le chiamate audio sia
     # l'ascolto ambientale; il video richiede anche il consenso alla camera.
-    media_allowed = c.audio if call_type in ("audio", "ambient") else c.video
+    media_allowed = c.audio if call_type == "audio" else (c.ambient if call_type == "ambient" else c.video)
     return bool(c.enabled and c.permissions_granted and media_allowed)
 
 
@@ -858,6 +862,7 @@ class CallConsentIn(BaseModel):
     child_id: int
     enabled: bool
     audio: bool = True
+    ambient: bool = False
     video: bool = True
     permissions_granted: bool = False
 
@@ -2228,6 +2233,7 @@ def set_call_consent(payload: CallConsentIn, db: Session = Depends(get_db),
     was_enabled = c.enabled
     c.enabled = bool(payload.enabled)
     c.audio = bool(payload.audio)
+    c.ambient = bool(payload.ambient)
     c.video = bool(payload.video)
     c.permissions_granted = bool(payload.permissions_granted)
     now = datetime.utcnow()
@@ -2260,7 +2266,7 @@ def set_call_consent(payload: CallConsentIn, db: Session = Depends(get_db),
                        auth.family_id, kind="call_status",
                        data_extra={"call_id": session.id, "call_type": session.type, "call_status": "ended"})
     audit(db, auth, "call.consent.enable" if c.enabled else "call.consent.revoke", str(child.id),
-          {"permissions_granted": c.permissions_granted, "audio": c.audio, "video": c.video})
+          {"permissions_granted": c.permissions_granted, "audio": c.audio, "ambient": c.ambient, "video": c.video})
     db.commit()
     return consent_public(c)
 
