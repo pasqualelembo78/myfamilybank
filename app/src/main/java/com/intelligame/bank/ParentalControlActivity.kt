@@ -118,22 +118,46 @@ class ParentalControlActivity : BaseNavActivity() {
             toast("Seleziona un figlio")
             return
         }
+        status.text = "Controllo consenso..."
+        doAsync({ ApiClient.get(this, "/calls/consent?child_id=$selectedChildId") }) { consentRes ->
+            status.text = ""
+            val consent = if (consentRes.ok) consentRes.json() else JSONObject()
+            val consentOk = consent.optBoolean("enabled", false) && consent.optBoolean("permissions_granted", false) &&
+                (if (type == "video") consent.optBoolean("video", false) else consent.optBoolean("audio", false))
+            if (consentOk) {
+                // Consenso già dato una volta: avvia direttamente senza richiesta manuale.
+                doAsync({
+                    ApiClient.postJson(this, "/calls/request", JSONObject().put("child_id", selectedChildId).put("type", type)
+                        .put("reason", "Verifica genitoriale").put("max_minutes", 5))
+                }) { reqRes ->
+                    if (!reqRes.ok) { toast(reqRes.message()); return@doAsync }
+                    val o = reqRes.json()
+                    toast(if (o.optString("status") == "accepted") "Verifica avviata (consenso già attivo)" else "Richiesta inviata")
+                    startActivity(Intent(this, CallSessionActivity::class.java)
+                        .putExtra("call_id", o.optInt("id"))
+                        .putExtra("call_type", type)
+                        .putExtra("max_seconds", o.optInt("max_seconds", 300))
+                        .putExtra("child_name", childName(selectedChildId)))
+                }
+            } else {
+                showManualCallDialog(type)
+            }
+        }
+    }
+
+    private fun showManualCallDialog(type: String) {
         val input = EditText(this).apply { hint = "Motivo (facoltativo)" }
         android.app.AlertDialog.Builder(this)
             .setTitle(if (type == "video") "Richiedi videochiamata" else "Richiedi chiamata audio")
-            .setMessage("Il figlio riceverà una richiesta e dovrà premere ACCETTA. Microfono e videocamera si attiveranno solo dopo il suo consenso.")
+            .setMessage("Il consenso iniziale non risulta attivo su questo dispositivo. Il figlio dovrà accettare la richiesta.")
             .setView(input)
             .setPositiveButton("Invia richiesta") { _, _ ->
                 val p = JSONObject().put("child_id", selectedChildId).put("type", type)
                     .put("reason", input.text.toString().ifBlank { "Verifica genitoriale" })
                     .put("max_minutes", 5)
                 doAsync({ ApiClient.postJson(this, "/calls/request", p) }) { r ->
-                    if (!r.ok) {
-                        toast(r.message())
-                        return@doAsync
-                    }
+                    if (!r.ok) { toast(r.message()); return@doAsync }
                     val o = r.json()
-                    toast("Richiesta inviata: attendi l'accettazione")
                     startActivity(Intent(this, CallSessionActivity::class.java)
                         .putExtra("call_id", o.optInt("id"))
                         .putExtra("call_type", type)
