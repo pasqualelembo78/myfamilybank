@@ -6,7 +6,7 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 
 /**
- * Consenso una-tantum dato sul dispositivo User. Non attiva microfono/camera:
+ * Consensi una-tantum dati sul dispositivo User. Non attivano microfono/camera:
  * registra solo che l'utente ha accettato una volta e che Android ha concesso i permessi.
  */
 object CallConsentStore {
