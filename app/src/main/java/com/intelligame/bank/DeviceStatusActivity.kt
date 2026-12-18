@@ -186,8 +186,8 @@ class DeviceStatusActivity : BaseNavActivity() {
                 return@doAsync
             }
             box.addView(UiKit.row(this, "Stato", if (active && perms) "✅ Attivo (una volta sola)" else "⏸ Non attivo"))
-            box.addView(UiKit.row(this, "Chiamate audio", if (o.optBoolean("audio")) "✅ Consentito" else "❌ Non consentito"),
-                UiKit.row(this, "Ascolto ambientale", if (o.optBoolean("ambient")) "✅ Consentito" else "❌ Non consentito"))
+            box.addView(UiKit.row(this, "Chiamate audio", if (o.optBoolean("audio")) "✅ Consentito" else "❌ Non consentito"))
+            box.addView(UiKit.row(this, "Ascolto ambientale", if (o.optBoolean("ambient")) "✅ Consentito" else "❌ Non consentito"))
             box.addView(UiKit.row(this, "Video", if (o.optBoolean("video")) "✅ Consentito" else "❌ Non consentito"))
             box.addView(UiKit.row(this, "Permessi Android", if (perms) "✅ Concessi dal sistema" else "❌ Da concedere"))
             box.addView(UiKit.button(this, if (active) "Revoca consenso" else "Dai consenso una volta", if (active) "#C62828" else "#2E7D32") {
@@ -195,8 +195,8 @@ class DeviceStatusActivity : BaseNavActivity() {
                     startActivity(Intent(this, CallConsentActivity::class.java))
                 } else {
                     val p = JSONObject().put("child_id", SessionManager.childId(this)).put("enabled", false)
-                        .put("audio", o.optBoolean("audio", true)).put("video", o.optBoolean("video", true))
-                        .put("permissions_granted", false)
+                        .put("audio", o.optBoolean("audio", true)).put("ambient", o.optBoolean("ambient", false))
+                        .put("video", o.optBoolean("video", true)).put("permissions_granted", false)
                     doAsync({ ApiClient.patchJson(this, "/calls/consent", p) }) { rr ->
                         if (rr.ok) CallConsentStore.markRevoked(this)
                         toast(if (rr.ok) "Consenso revocato" else rr.message())
