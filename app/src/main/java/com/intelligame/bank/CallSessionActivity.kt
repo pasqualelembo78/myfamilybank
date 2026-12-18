@@ -87,7 +87,7 @@ class CallSessionActivity : AppCompatActivity() {
             setPadding(dp(14), dp(16), dp(14), dp(16))
         }
         root.addView(TextView(this).apply {
-            text = if (callType == "video") "📹 Verifica video" else "🎙️ Chiamata audio"
+            text = when (callType) { "video" -> "📹 Verifica video"; "ambient" -> if (role == "admin") "👂 Ascolto ambientale" else "🎙️ Microfono condiviso"; else -> "🎙️ Chiamata audio" }
             textSize = 22f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -114,7 +114,7 @@ class CallSessionActivity : AppCompatActivity() {
         root.addView(localContainer)
 
         root.addView(TextView(this).apply {
-            text = "🔴 Microfono/camera attivi solo durante la chiamata, con indicatore visibile. Usa «Chiudi» per interrompere."
+            text = if (callType == "ambient") "🔴 Ascolto ambientale: il microfono del dispositivo figlio è attivo solo dopo l’accettazione esplicita. Notifica visibile e interruzione sempre disponibile. Nessuna registrazione." else "🔴 Microfono/camera attivi solo durante la chiamata, con indicatore visibile. Usa «Chiudi» per interrompere."
             setTextColor(Color.parseColor("#FFCC80"))
             textSize = 12f
             setPadding(0, dp(8), 0, dp(8))
@@ -161,12 +161,15 @@ class CallSessionActivity : AppCompatActivity() {
     }
 
     private fun hasMediaPermissions(): Boolean {
+        if (callType == "ambient" && role == "admin") return true
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
         if (callType == "video" && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return false
         return true
     }
 
-    private fun missingMediaPermissions(): List<String> = listOf(
+    private fun missingMediaPermissions(): List<String> {
+        if (callType == "ambient" && role == "admin") return emptyList()
+        return listOf(
         Manifest.permission.RECORD_AUDIO,
         if (callType == "video") Manifest.permission.CAMERA else null
     ).filterNotNull().filter {
@@ -261,7 +264,7 @@ class CallSessionActivity : AppCompatActivity() {
         if (!hasMediaPermissions()) return
         startedMedia = true
         status("Preparazione media locale...")
-        CallForegroundService.start(this, callId, callType)
+        if (callType != "ambient" || role == "child") CallForegroundService.start(this, callId, if (callType == "ambient") "audio" else callType)
         thread {
             try {
                 eglBase = EglBase.create()
@@ -326,6 +329,8 @@ class CallSessionActivity : AppCompatActivity() {
     private fun createLocalTracks() {
         val audioSource = pcFactory!!.createAudioSource(MediaConstraints())
         localAudioTrack = pcFactory!!.createAudioTrack("ARDAMSa0", audioSource)
+        // Ambient mode is strictly one-way: the admin endpoint never publishes its microphone.
+        if (callType == "ambient" && role == "admin") localAudioTrack?.setEnabled(false)
         if (callType == "video") {
             val helper = SurfaceTextureHelper.create("CaptureThread", eglBase!!.eglBaseContext)
             videoCapturer = createCameraCapturer()
