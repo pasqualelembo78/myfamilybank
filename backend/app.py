@@ -843,7 +843,7 @@ class DeviceTokenIn(BaseModel):
 
 class CallRequestIn(BaseModel):
     child_id: int
-    type: str  # audio|video
+    type: str  # audio|video|ambient (ambient requires per-session child acceptance)
     reason: str = ""
     max_minutes: int = 5
 
@@ -2193,7 +2193,7 @@ def calls_config(db: Session = Depends(get_db), auth: Auth = Depends(current_aut
     return {
         "iceServers": _ice_servers(auth.user_id),
         "max_seconds_default": 300,
-        "supported": ["audio", "video"],
+        "supported": ["audio", "video", "ambient"],
         "consent_required": True,
         "consent_mode": "one_time",
         "one_time_consent_active": any(call_can_auto_accept(consent, t) for t in ("audio", "video")),
@@ -2247,7 +2247,7 @@ def request_call(payload: CallRequestIn, db: Session = Depends(get_db), auth: Au
     child = child_in_family(db, auth.family_id, payload.child_id)
     if not child.user_id:
         raise HTTPException(400, "Figlio senza account utente")
-    if payload.type not in ("audio", "video"):
+    if payload.type not in ("audio", "video", "ambient"):
         raise HTTPException(400, "Tipo chiamata non valido")
     expire_calls(db, auth.family_id)
     existing = db.execute(select(CallSession).where(
@@ -2263,7 +2263,7 @@ def request_call(payload: CallRequestIn, db: Session = Depends(get_db), auth: Au
     # Android risultano concessi, la verifica parte senza chiedere di nuovo
     # all'utente. In caso contrario resta il flusso con ACCETTA/RIFIUTA.
     consent = _consent_for(db, child.id)
-    auto = call_can_auto_accept(consent, payload.type)
+    auto = payload.type != "ambient" and call_can_auto_accept(consent, payload.type)
     status = "accepted" if auto else "pending"
     c = CallSession(
         family_id=auth.family_id, child_id=child.id, requested_by=auth.user_id,
@@ -2275,13 +2275,13 @@ def request_call(payload: CallRequestIn, db: Session = Depends(get_db), auth: Au
     )
     db.add(c); db.flush()
     if auto:
-        title = f"Verifica {payload.type} avviata"
+        title = "Richiesta ascolto ambientale" if payload.type == "ambient" else f"Verifica {payload.type} avviata"
         body = (payload.reason or "Verifica familiare")[:180] + " · consenso già dato, indicatore visibile"
         kind = "call_status"
         data = {"call_id": c.id, "call_type": payload.type, "call_status": "accepted"}
     else:
-        title = f"Richiesta {payload.type}"
-        body = (payload.reason or "Il genitore richiede una verifica")[:200]
+        title = "Richiesta ascolto ambientale" if payload.type == "ambient" else f"Richiesta {payload.type}"
+        body = (payload.reason or ("Il genitore richiede un ascolto ambientale. Devi accettare per attivare il microfono." if payload.type == "ambient" else "Il genitore richiede una verifica"))[:200]
         kind = "call_request"
         data = {"call_id": c.id, "call_type": payload.type, "call_status": "pending"}
     notify(db, child.user_id, title, body, auth.family_id, kind=kind,
