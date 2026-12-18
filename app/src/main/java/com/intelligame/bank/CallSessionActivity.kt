@@ -125,10 +125,12 @@ class CallSessionActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             visibility = View.GONE
         }
-        muteBtn = controlBtn("Muto OFF", "#455A64") { toggleMute() }
-        videoBtn = controlBtn("Camera OFF", "#37474F") { toggleVideo() }
-        controlsBox?.addView(muteBtn)
-        if (callType == "video") controlsBox?.addView(videoBtn)
+        if (role == "admin") {
+            muteBtn = controlBtn("Muto OFF", "#455A64") { toggleMute() }
+            videoBtn = controlBtn("Camera OFF", "#37474F") { toggleVideo() }
+            controlsBox?.addView(muteBtn)
+            if (callType == "video") controlsBox?.addView(videoBtn)
+        }
         root.addView(controlsBox)
         root.addView(UiKit.button(this, "Chiudi / Termina", "#C62828") { endCall("end") })
         setContentView(ScrollView(this).apply { setBackgroundColor(Color.parseColor(UiKit.BG)); addView(root) })
