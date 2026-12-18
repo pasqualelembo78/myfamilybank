@@ -51,7 +51,7 @@ class CallRequestActivity : BaseNavActivity() {
             for (i in 0 until arr.length()) {
                 val c = arr.getJSONObject(i)
                 val card = UiKit.card(this,
-                    UiKit.row(this, if (c.optString("type") == "video") "📹 Video" else "🎙️ Audio", c.optString("status")),
+                    UiKit.row(this, when (c.optString("type")) { "video" -> "📹 Video"; "ambient" -> "👂 Ascolto ambientale"; else -> "🎙️ Audio" }, c.optString("status")),
                     UiKit.row(this, "Figlio", c.optString("child_name", "-")),
                     UiKit.row(this, "Motivo", c.optString("reason", "-")),
                     UiKit.row(this, "Richiesta da", c.optString("requested_by_name", "-")),
