@@ -27,6 +27,9 @@ object ApiClient {
     fun get(ctx: Context, path: String): ApiResult = request(ctx, "GET", path, null)
     fun postJson(ctx: Context, path: String, payload: JSONObject, idem: Boolean = false): ApiResult =
         request(ctx, "POST", path, payload.toString(), "application/json", idem)
+    fun patchJson(ctx: Context, path: String, payload: JSONObject): ApiResult =
+        request(ctx, "PATCH", path, payload.toString(), "application/json")
+    fun delete(ctx: Context, path: String): ApiResult = request(ctx, "DELETE", path, null)
     fun postForm(ctx: Context, path: String, fields: Map<String, String>, idem: Boolean = false): ApiResult {
         val body = fields.entries.joinToString("&") { (k, v) ->
             java.net.URLEncoder.encode(k, "UTF-8") + "=" + java.net.URLEncoder.encode(v, "UTF-8")

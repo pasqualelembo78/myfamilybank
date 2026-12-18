@@ -65,7 +65,10 @@ class ParentalControlActivity : BaseNavActivity() {
         root.addView(UiKit.card(this, callsBox!!))
         root.addView(UiKit.section(this, "Dispositivi"))
         root.addView(UiKit.card(this, devicesBox!!))
-        root.addView(UiKit.section(this, "Posizione condivisa"))
+        root.addView(UiKit.section(this, "Posizione e spostamenti"))
+        root.addView(UiKit.button(this, "📍 Apri mappa, cronologia, zone e notifiche GPS", "#3F51B5") {
+            startActivity(Intent(this, LocationTrackingActivity::class.java))
+        })
         root.addView(UiKit.card(this, locationBox!!))
         root.addView(UiKit.button(this, "Aggiorna posizione", "#455A64") { loadLocations() })
         root.addView(UiKit.section(this, "Uso app (dichiarato dal dispositivo)"))

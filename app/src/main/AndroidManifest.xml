@@ -10,7 +10,11 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Richiesto solo su Android 10+ per il rilevamento quando l'app non è aperta. -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -50,12 +54,28 @@
         <activity android:name=".HelpActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".ParentalControlActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".DeviceStatusActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".LocationTrackingActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".LocationSharingActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".LocationHistoryActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".CallRequestActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".CallSessionActivity" android:exported="false" android:screenOrientation="portrait" android:configChanges="orientation|screenSize|keyboardHidden" />
         <service
             android:name=".CallForegroundService"
             android:exported="false"
             android:foregroundServiceType="camera|microphone" />
+        <service
+            android:name=".LocationTrackingService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+        <receiver
+            android:name=".LocationBootReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".MfbFirebaseMessagingService"
             android:exported="false">

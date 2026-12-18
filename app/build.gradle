@@ -93,4 +93,7 @@ dependencies {
     implementation 'androidx.cardview:cardview:1.0.0'
     implementation 'io.github.webrtc-sdk:android:114.5735.10'
     implementation 'com.google.firebase:firebase-messaging:24.0.0'
+    // GPS: Google Play Services Location (FusedLocationProvider) per rilevamento
+    // a basso consumo in foreground service, senza accessi nascosti.
+    implementation 'com.google.android.gms:play-services-location:21.3.0'
 }

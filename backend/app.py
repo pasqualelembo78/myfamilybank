@@ -248,6 +248,9 @@ class Device(Base):
 
 class LocationPing(Base):
     __tablename__ = "location_pings"
+    __table_args__ = (
+        Index("ix_location_child_created", "family_id", "child_id", "created_at"),
+    )
     id = Column(Integer, primary_key=True)
     family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
     child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -255,6 +258,76 @@ class LocationPing(Base):
     lon = Column(String(32), nullable=False)
     accuracy = Column(String(32), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    # Campi aggiunti con migrazione non distruttiva (vedi _migrate).
+    recorded_at = Column(DateTime, nullable=True)      # ora del fix GPS sul dispositivo
+    speed_mps = Column(String(32), nullable=True)
+    provider = Column(String(32), nullable=True)       # fused|gps|network|manual
+    battery_pct = Column(Integer, nullable=True)
+    source = Column(String(24), default="device", nullable=False)
+
+
+class SafeZone(Base):
+    __tablename__ = "safe_zones"
+    __table_args__ = (
+        Index("ix_safe_zone_child", "family_id", "child_id"),
+    )
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    lat = Column(String(32), nullable=False)
+    lon = Column(String(32), nullable=False)
+    radius_m = Column(Integer, default=150, nullable=False)
+    enabled = Column(Boolean, default=True, nullable=False)
+    notify_enter = Column(Boolean, default=True, nullable=False)
+    notify_exit = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class GeofenceState(Base):
+    __tablename__ = "geofence_states"
+    __table_args__ = (UniqueConstraint("zone_id", "child_id", name="uq_geofence_state"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    zone_id = Column(Integer, ForeignKey("safe_zones.id", ondelete="CASCADE"), nullable=False)
+    inside = Column(Boolean, default=False, nullable=False)
+    since = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    confirmations = Column(Integer, default=0, nullable=False)
+
+
+class GeofenceEvent(Base):
+    __tablename__ = "geofence_events"
+    __table_args__ = (
+        UniqueConstraint("zone_id", "child_id", "kind", "created_at", name="uq_geofence_event"),
+        Index("ix_geofence_child_created", "family_id", "child_id", "created_at"),
+    )
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    zone_id = Column(Integer, ForeignKey("safe_zones.id", ondelete="CASCADE"), nullable=False)
+    kind = Column(String(16), nullable=False)  # enter|exit
+    lat = Column(String(32), nullable=True)
+    lon = Column(String(32), nullable=True)
+    accuracy = Column(String(32), nullable=True)
+    notified = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class LocationSharingState(Base):
+    __tablename__ = "location_sharing_states"
+    __table_args__ = (UniqueConstraint("child_id", name="uq_sharing_child"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    enabled = Column(Boolean, default=False, nullable=False)
+    permission = Column(String(24), default="unknown", nullable=False)  # granted|denied|restricted|unknown
+    gps_enabled = Column(Boolean, default=False, nullable=False)
+    service_running = Column(Boolean, default=False, nullable=False)
+    last_error = Column(Text, default="", nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
 class UsageStat(Base):
@@ -322,6 +395,15 @@ def _migrate():
         "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS sender_id INTEGER NULL",
         "ALTER TABLE device_tokens ADD COLUMN IF NOT EXISTS platform VARCHAR(20) NOT NULL DEFAULT 'android'",
         "ALTER TABLE device_tokens ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP NOT NULL DEFAULT NOW()",
+        # GPS: migrazioni additive, i dati esistenti restano invariati.
+        "ALTER TABLE location_pings ADD COLUMN IF NOT EXISTS recorded_at TIMESTAMP NULL",
+        "ALTER TABLE location_pings ADD COLUMN IF NOT EXISTS speed_mps VARCHAR(32) NULL",
+        "ALTER TABLE location_pings ADD COLUMN IF NOT EXISTS provider VARCHAR(32) NULL",
+        "ALTER TABLE location_pings ADD COLUMN IF NOT EXISTS battery_pct INTEGER NULL",
+        "ALTER TABLE location_pings ADD COLUMN IF NOT EXISTS source VARCHAR(24) NOT NULL DEFAULT 'device'",
+        "CREATE INDEX IF NOT EXISTS ix_location_child_created ON location_pings (family_id, child_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_safe_zone_child ON safe_zones (family_id, child_id)",
+        "CREATE INDEX IF NOT EXISTS ix_geofence_child_created ON geofence_events (family_id, child_id, created_at)",
     ]
     with engine.begin() as conn:
         for stmt in stmts:
@@ -726,6 +808,31 @@ class LocationIn(BaseModel):
     lat: str
     lon: str
     accuracy: str | None = None
+    recorded_at: str | None = None      # ISO-8601 dal dispositivo
+    speed_mps: float | None = None
+    provider: str | None = None
+    battery_pct: int | None = None
+    source: str | None = None           # device|manual|offline_sync
+
+
+class SharingStateIn(BaseModel):
+    child_id: int
+    enabled: bool
+    permission: str = "unknown"         # granted|denied|restricted|unknown
+    gps_enabled: bool = False
+    service_running: bool = False
+    last_error: str = ""
+
+
+class SafeZoneIn(BaseModel):
+    child_id: int
+    name: str
+    lat: float
+    lon: float
+    radius_m: int = 150
+    enabled: bool = True
+    notify_enter: bool = True
+    notify_exit: bool = True
 
 
 class UsageIn(BaseModel):
@@ -1371,21 +1478,485 @@ def admin_devices(db: Session = Depends(get_db), auth: Auth = Depends(admin_only
     return out
 
 
+# ───────────────────────── GPS / geofencing ─────────────────────────
+
+STALE_STATUS_HOURS = 6
+UNREACHABLE_HOURS = 12
+STATUS_ALERT_COOLDOWN_HOURS = 12
+
+
+def _parse_iso(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).replace(tzinfo=None)
+    except (ValueError, AttributeError):
+        return None
+
+
+def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    import math
+    r = 6371000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(min(1.0, math.sqrt(a)))
+
+
+def _validate_coords(lat: str | float, lon: str | float) -> tuple[float, float]:
+    try:
+        la, lo = float(lat), float(lon)
+    except (ValueError, TypeError):
+        raise HTTPException(400, "Coordinate non valide")
+    if not (-90 <= la <= 90 and -180 <= lo <= 180):
+        raise HTTPException(400, "Coordinate fuori intervallo")
+    return la, lo
+
+
+def _retention_days(db: Session, family_id: int) -> int:
+    fam = db.get(Family, family_id)
+    try:
+        settings = json.loads(fam.settings_json or "{}") if fam else {}
+    except (ValueError, TypeError):
+        settings = {}
+    try:
+        days = int(settings.get("location_retention_days", 90))
+    except (ValueError, TypeError):
+        days = 90
+    return max(1, min(days, 365))
+
+
+def cleanup_location_data(db: Session, family_id: int) -> int:
+    """Elimina solo i rilevamenti scaduti secondo la conservazione configurata."""
+    cutoff = datetime.utcnow() - timedelta(days=_retention_days(db, family_id))
+    removed = 0
+    for model in (LocationPing, GeofenceEvent):
+        rows = db.execute(select(model.id).where(model.family_id == family_id, model.created_at < cutoff)).scalars().all()
+        if rows:
+            db.execute(model.__table__.delete().where(model.id.in_(rows)))
+            removed += len(rows)
+    return removed
+
+
+def _alert_once(db: Session, auth_or_family_id, key: str, title: str, body: str) -> bool:
+    """Notifica gli admin una sola volta per finestra temporale, riutilizzando il sistema esistente."""
+    family_id = auth_or_family_id.family_id if hasattr(auth_or_family_id, "family_id") else int(auth_or_family_id)
+    now = datetime.utcnow()
+    since = now - timedelta(hours=STATUS_ALERT_COOLDOWN_HOURS)
+    exists = db.execute(
+        select(AuditLog.id).where(
+            AuditLog.family_id == family_id, AuditLog.action == key, AuditLog.created_at >= since
+        )
+    ).scalar_one_or_none()
+    if exists:
+        return False
+    admins = db.execute(select(User.id).where(User.family_id == family_id, User.role == "admin", User.active.is_(True))).scalars().all()
+    for uid in admins:
+        notify(db, uid, title, body, family_id, kind="location_alert")
+    db.add(AuditLog(family_id=family_id, actor_id=None, action=key, target="", detail="{}"))
+    return True
+
+
+def _state_for(db: Session, child_id: int, create: bool = False) -> LocationSharingState | None:
+    row = db.execute(select(LocationSharingState).where(LocationSharingState.child_id == child_id)).scalar_one_or_none()
+    if row is None and create:
+        child = db.get(Child, child_id)
+        row = LocationSharingState(family_id=child.family_id, child_id=child_id)
+        db.add(row); db.flush()
+    return row
+
+
+def _evaluate_geofences(db: Session, auth: Auth, child, lat: float, lon: float,
+                        accuracy_m: float, at: datetime) -> None:
+    zones = db.execute(select(SafeZone).where(SafeZone.family_id == auth.family_id,
+                                              SafeZone.child_id == child.id, SafeZone.enabled.is_(True))).scalars().all()
+    child_name = child.name
+    for zone in zones:
+        zlat, zlon = _validate_coords(zone.lat, zone.lon)
+        dist = _haversine_m(lat, lon, zlat, zlon)
+        tolerance = min(max(accuracy_m, 0.0), 60.0)
+        enter_limit = zone.radius_m + tolerance + 10
+        exit_limit = zone.radius_m + tolerance + 60
+        now_inside = dist <= enter_limit
+        state = db.execute(select(GeofenceState).where(GeofenceState.zone_id == zone.id,
+                                                       GeofenceState.child_id == child.id)).scalar_one_or_none()
+        if state is None:
+            # Stato iniziale: fuori zona. Un ingresso viene generato solo dopo
+            # due rilevamenti consecutivi dentro (filtro anti falsi positivi).
+            state = GeofenceState(family_id=auth.family_id, child_id=child.id, zone_id=zone.id,
+                                  inside=False, since=at,
+                                  confirmations=1 if now_inside else 0)
+            db.add(state); db.flush()
+            if not now_inside:
+                continue
+
+        # Conferme consecutive: evita falsi positivi con GPS impreciso.
+        wants_change = now_inside != state.inside
+        state.confirmations = (state.confirmations + 1) if wants_change else 0
+        if state.confirmations < 2:
+            continue
+        state.inside = now_inside
+        state.since = at
+        state.confirmations = 0
+        state.updated_at = at
+        kind = "enter" if now_inside else "exit"
+        if not (now_inside and zone.notify_enter) and not ((not now_inside) and zone.notify_exit):
+            continue
+        # Nessun evento duplicato: almeno 15 minuti tra due eventi uguali per zona.
+        recent = db.execute(
+            select(GeofenceEvent.id).where(GeofenceEvent.zone_id == zone.id,
+                                           GeofenceEvent.child_id == child.id,
+                                           GeofenceEvent.kind == kind,
+                                           GeofenceEvent.created_at >= at - timedelta(minutes=15))
+        ).scalar_one_or_none()
+        if recent:
+            continue
+        ev = GeofenceEvent(family_id=auth.family_id, child_id=child.id, zone_id=zone.id, kind=kind,
+                           lat=f"{lat:.6f}", lon=f"{lon:.6f}",
+                           accuracy=str(accuracy_m) if accuracy_m else None, created_at=at)
+        db.add(ev); db.flush()
+        verb = "è arrivata a" if kind == "enter" else "è uscita da"
+        title = f"{child_name} {verb} {zone.name}"
+        body = f"{at.strftime('%d/%m/%Y %H:%M')} · rilevamento GPS"
+        data = {"child_id": str(child.id), "zone_id": str(zone.id), "zone_name": zone.name,
+                "geofence_kind": kind, "event_at": at.strftime("%d/%m/%Y %H:%M")}
+        admins = db.execute(select(User.id).where(User.family_id == auth.family_id,
+                                                  User.role == "admin", User.active.is_(True))).scalars().all()
+        for uid in admins:
+            notify(db, uid, title, body, auth.family_id, kind="geofence", data_extra=data)
+        ev.notified = True
+        audit(db, auth, f"gps.geofence.{kind}", zone.name, {"child_id": child.id, "zone_id": zone.id})
+
+
+def _serialize_ping(r: LocationPing) -> dict:
+    return {
+        "lat": r.lat, "lon": r.lon,
+        "accuracy": r.accuracy,
+        "accuracy_m": float(r.accuracy) if _safe_float(r.accuracy) is not None else None,
+        "speed_mps": _safe_float(r.speed_mps),
+        "provider": r.provider,
+        "battery_pct": r.battery_pct,
+        "source": r.source or "device",
+        "date": r.created_at.strftime("%d/%m/%Y %H:%M:%S"),
+        "created_at": r.created_at.isoformat() + "Z",
+        "recorded_at": r.recorded_at.isoformat() + "Z" if r.recorded_at else None,
+    }
+
+
+def _safe_float(value) -> float | None:
+    try:
+        return float(value) if value is not None and str(value) != "" else None
+    except (ValueError, TypeError):
+        return None
+
+
 @app.post("/locations")
 def post_location(payload: LocationIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
     child = require_own_child(db, auth, payload.child_id)
-    row = LocationPing(family_id=auth.family_id, child_id=child.id, lat=str(payload.lat)[:32], lon=str(payload.lon)[:32],
-                       accuracy=str(payload.accuracy)[:32] if payload.accuracy else None)
-    db.add(row); db.commit()
+    lat, lon = _validate_coords(payload.lat, payload.lon)
+    accuracy_m = _safe_float(payload.accuracy) or 0.0
+    at = _parse_iso(payload.recorded_at) or datetime.utcnow()
+    # Evita coordinate ripetute: stessa posizione entro 25 m e 3 minuti non viene salvata.
+    last = db.execute(select(LocationPing).where(LocationPing.family_id == auth.family_id,
+                                                 LocationPing.child_id == child.id)
+                      .order_by(LocationPing.created_at.desc()).limit(1)).scalar_one_or_none()
+    if last:
+        la, lo = _validate_coords(last.lat, last.lon)
+        # I rilevamenti provenienti dalla coda offline hanno recorded_at nel passato:
+        # non devono essere confusi con duplicati del rilevamento più recente.
+        replay = (payload.source or "device") == "offline_sync"
+        if (not replay and _haversine_m(lat, lon, la, lo) < 25 and
+                abs((at - last.created_at).total_seconds()) < 180):
+            return {"ok": True, "saved": False, "reason": "duplicate"}
+
+    row = LocationPing(
+        family_id=auth.family_id, child_id=child.id,
+        lat=f"{lat:.7f}", lon=f"{lon:.7f}",
+        accuracy=str(payload.accuracy)[:32] if payload.accuracy else None,
+        recorded_at=at, speed_mps=str(payload.speed_mps)[:32] if payload.speed_mps is not None else None,
+        provider=(payload.provider or "device")[:32], battery_pct=payload.battery_pct,
+        source=(payload.source or "device")[:24],
+    )
+    db.add(row); db.flush()
+    _evaluate_geofences(db, auth, child, lat, lon, accuracy_m, at)
+    state = _state_for(db, child.id, create=True)
+    state.permission = "granted"
+    state.gps_enabled = True
+    state.service_running = True
+    state.last_error = ""
+    state.updated_at = datetime.utcnow()
+    cleanup_location_data(db, auth.family_id)
+    db.commit()
+    return {"ok": True, "saved": True, "id": row.id}
+
+
+@app.post("/location/sharing")
+def update_sharing(payload: SharingStateIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    child = require_own_child(db, auth, payload.child_id)
+    state = _state_for(db, child.id, create=True)
+    was_enabled = state.enabled
+    state.enabled = bool(payload.enabled)
+    state.permission = (payload.permission or "unknown")[:24]
+    state.gps_enabled = bool(payload.gps_enabled)
+    state.service_running = bool(payload.service_running)
+    state.last_error = (payload.last_error or "")[:500]
+    state.updated_at = datetime.utcnow()
+    if was_enabled and not state.enabled:
+        _alert_once(db, auth, "gps.alert.sharing_paused", "Condivisione posizione sospesa",
+                    f"{child.name} ha sospeso la condivisione della posizione — {datetime.utcnow().strftime('%d/%m/%Y %H:%M')}")
+    db.commit()
     return {"ok": True}
+
+
+def _sharing_dict(state: LocationSharingState | None) -> dict:
+    if state is None:
+        return {"enabled": False, "permission": "unknown", "gps_enabled": False,
+                "service_running": False, "last_error": "", "updated_at": None}
+    return {"enabled": state.enabled, "permission": state.permission, "gps_enabled": state.gps_enabled,
+            "service_running": state.service_running, "last_error": state.last_error,
+            "updated_at": state.updated_at.isoformat() + "Z"}
+
+
+@app.get("/location/state")
+def my_location_state(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    ids = visible_child_ids(db, auth)
+    if not ids:
+        raise HTTPException(403, "Nessun profilo figlio associato")
+    state = _state_for(db, ids[0])
+    return _sharing_dict(state)
+
+
+@app.get("/location/latest/{child_id}")
+def latest_location(child_id: int, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    child = child_in_family(db, auth.family_id, child_id)
+    if not auth.is_admin and child.user_id != auth.user_id:
+        raise HTTPException(403, "Non autorizzato")
+    ping = db.execute(select(LocationPing).where(LocationPing.family_id == auth.family_id,
+                                                 LocationPing.child_id == child_id)
+                      .order_by(LocationPing.created_at.desc()).limit(1)).scalar_one_or_none()
+    device = db.execute(select(Device).where(Device.family_id == auth.family_id,
+                                             Device.child_id == child_id)
+                        .order_by(Device.last_seen.desc()).limit(1)).scalar_one_or_none()
+    state = _state_for(db, child_id)
+    now = datetime.utcnow()
+    last_seen = ping.created_at if ping else None
+    age = (now - last_seen).total_seconds() if last_seen else None
+    gps_status = "no_data"
+    if state and state.permission in ("denied", "restricted"):
+        gps_status = "permission_denied"
+    elif state and not state.gps_enabled:
+        gps_status = "gps_disabled"
+    elif ping:
+        gps_status = "stale" if age and age > 900 else "ok"
+    device_status = "unknown"
+    if device:
+        device_status = "online" if (now - device.last_seen).total_seconds() < 900 else "offline"
+    result = {
+        "child_id": child_id, "child_name": child.name,
+        "location": _serialize_ping(ping) if ping else None,
+        "permission": (state.permission if state else "unknown"),
+        "sharing": _sharing_dict(state),
+        "gps_status": gps_status,
+        "device_status": device_status,
+        "device_last_seen": device.last_seen.isoformat() + "Z" if device else None,
+        "last_sync": device.last_seen.isoformat() + "Z" if device else None,
+        "age_seconds": int(age) if age is not None else None,
+        "fresh": bool(ping and age is not None and age <= 900),
+    }
+    if auth.is_admin:
+        if age is not None and age > STALE_STATUS_HOURS * 3600:
+            _alert_once(db, auth, "gps.alert.stale", "Posizione non aggiornata",
+                        f"Posizione di {child.name} non aggiornata da {int(age/3600)} ore — {now.strftime('%d/%m/%Y %H:%M')}")
+        if device_status == "offline":
+            _alert_once(db, auth, "gps.alert.offline", "Dispositivo non raggiungibile",
+                        f"{child.name}: dispositivo offline — {now.strftime('%d/%m/%Y %H:%M')}")
+        db.commit()
+    return result
+
+
+@app.get("/location/history/{child_id}")
+def location_history(child_id: int, date: str | None = None, from_: str | None = None,
+                     to: str | None = None, limit: int = 500,
+                     db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    child = child_in_family(db, auth.family_id, child_id)
+    if not auth.is_admin and child.user_id != auth.user_id:
+        raise HTTPException(403, "Non autorizzato")
+    start, end = None, None
+    if date:
+        try:
+            start = datetime.strptime(date[:10], "%Y-%m-%d")
+        except ValueError:
+            raise HTTPException(400, "Data non valida (AAAA-MM-GG)")
+        end = start + timedelta(days=1)
+    else:
+        start = _parse_iso(from_)
+        end = _parse_iso(to)
+    stmt = select(LocationPing).where(LocationPing.family_id == auth.family_id,
+                                      LocationPing.child_id == child_id)
+    if start:
+        stmt = stmt.where(LocationPing.created_at >= start)
+    if end:
+        stmt = stmt.where(LocationPing.created_at < end)
+    rows = db.execute(stmt.order_by(LocationPing.created_at.asc()).limit(min(max(limit, 1), 2000))).scalars().all()
+    points = [_serialize_ping(r) for r in rows]
+    segments = []
+    total_m = 0.0
+    for a, b in zip(points, points[1:]):
+        la, lo = _validate_coords(a["lat"], a["lon"])
+        lb, lb_on = _validate_coords(b["lat"], b["lon"])
+        dist = _haversine_m(la, lo, lb, lb_on)
+        if dist < 8:
+            continue
+        ta = a.get("recorded_at") or a["created_at"]
+        tb = b.get("recorded_at") or b["created_at"]
+        try:
+            dur = (datetime.fromisoformat(tb.replace("Z", "+00:00")) -
+                   datetime.fromisoformat(ta.replace("Z", "+00:00"))).total_seconds()
+        except ValueError:
+            dur = 0
+        total_m += dist
+        segments.append({"from": a, "to": b, "distance_m": round(dist), "duration_s": max(0, int(dur))})
+    # Soste: raggruppamento di punti vicini nello stesso giorno, solo se i dati sono sufficienti.
+    stops = []
+    current = None
+    for p in points:
+        la, lo = _validate_coords(p["lat"], p["lon"])
+        if current and _haversine_m(la, lo, current["_lat"], current["_lon"]) <= 60:
+            current["end"] = p["created_at"]; current["_count"] += 1
+        else:
+            if current and current["_count"] >= 3:
+                stops.append({k: v for k, v in current.items() if not k.startswith("_")})
+            current = {"start": p["created_at"], "end": p["created_at"],
+                       "lat": p["lat"], "lon": p["lon"], "_lat": la, "_lon": lo, "_count": 1}
+    if current and current["_count"] >= 3:
+        stops.append({k: v for k, v in current.items() if not k.startswith("_")})
+    return {
+        "child_id": child_id, "child_name": child.name,
+        "date": date, "points": points, "segments": segments,
+        "distance_m": round(total_m),
+        "start_time": points[0]["created_at"] if points else None,
+        "end_time": points[-1]["created_at"] if points else None,
+        "stops": stops,
+        "note": "Indirizzi e luoghi non vengono inventati: sono mostrati solo i dati GPS disponibili.",
+    }
 
 
 @app.get("/admin/locations/{child_id}")
 def get_locations(child_id: int, limit: int = 20, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
     child_in_family(db, auth.family_id, child_id)
-    rows = db.execute(select(LocationPing).where(LocationPing.family_id==auth.family_id, LocationPing.child_id==child_id)
-                      .order_by(LocationPing.created_at.desc()).limit(min(limit,200))).scalars().all()
-    return [{"lat":r.lat,"lon":r.lon,"accuracy":r.accuracy,"date":r.created_at.strftime("%d/%m/%Y %H:%M")} for r in rows]
+    rows = db.execute(select(LocationPing).where(LocationPing.family_id == auth.family_id, LocationPing.child_id == child_id)
+                      .order_by(LocationPing.created_at.desc()).limit(min(limit, 200))).scalars().all()
+    return [_serialize_ping(r) for r in rows]
+
+
+@app.get("/admin/zones/{child_id}")
+def list_zones(child_id: int, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    child = child_in_family(db, auth.family_id, child_id)
+    if not auth.is_admin and child.user_id != auth.user_id:
+        raise HTTPException(403, "Non autorizzato")
+    rows = db.execute(select(SafeZone).where(SafeZone.family_id == auth.family_id,
+                                             SafeZone.child_id == child_id).order_by(SafeZone.name)).scalars().all()
+    return [{"id": z.id, "child_id": z.child_id, "name": z.name, "lat": z.lat, "lon": z.lon,
+             "radius_m": z.radius_m, "enabled": z.enabled, "notify_enter": z.notify_enter,
+             "notify_exit": z.notify_exit} for z in rows]
+
+
+@app.post("/admin/zones", status_code=201)
+def create_zone(payload: SafeZoneIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    child = child_in_family(db, auth.family_id, payload.child_id)
+    lat, lon = _validate_coords(payload.lat, payload.lon)
+    name = (payload.name or "").strip()[:120]
+    if not name:
+        raise HTTPException(400, "Nome zona mancante")
+    z = SafeZone(family_id=auth.family_id, child_id=child.id, name=name,
+                 lat=f"{lat:.7f}", lon=f"{lon:.7f}",
+                 radius_m=max(25, min(int(payload.radius_m), 10000)),
+                 enabled=bool(payload.enabled), notify_enter=bool(payload.notify_enter),
+                 notify_exit=bool(payload.notify_exit))
+    db.add(z)
+    audit(db, auth, "gps.zone.create", name, {"child_id": child.id})
+    db.commit()
+    return {"ok": True, "id": z.id}
+
+
+@app.patch("/admin/zones/{zone_id}")
+def update_zone(zone_id: int, payload: SafeZoneIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    z = db.execute(select(SafeZone).where(SafeZone.id == zone_id,
+                                          SafeZone.family_id == auth.family_id)).scalar_one_or_none()
+    if z is None:
+        raise HTTPException(404, "Zona non trovata")
+    child_in_family(db, auth.family_id, payload.child_id)
+    lat, lon = _validate_coords(payload.lat, payload.lon)
+    z.name = (payload.name or "").strip()[:120] or z.name
+    z.lat, z.lon = f"{lat:.7f}", f"{lon:.7f}"
+    z.radius_m = max(25, min(int(payload.radius_m), 10000))
+    z.enabled = bool(payload.enabled)
+    z.notify_enter = bool(payload.notify_enter)
+    z.notify_exit = bool(payload.notify_exit)
+    z.updated_at = datetime.utcnow()
+    audit(db, auth, "gps.zone.update", z.name, {"zone_id": z.id})
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/admin/zones/{zone_id}")
+def delete_zone(zone_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    z = db.execute(select(SafeZone).where(SafeZone.id == zone_id,
+                                          SafeZone.family_id == auth.family_id)).scalar_one_or_none()
+    if z is None:
+        raise HTTPException(404, "Zona non trovata")
+    db.delete(z)
+    audit(db, auth, "gps.zone.delete", z.name, {"zone_id": z.id})
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/location/events/{child_id}")
+def location_events(child_id: int, limit: int = 100, db: Session = Depends(get_db),
+                    auth: Auth = Depends(current_auth)):
+    child = child_in_family(db, auth.family_id, child_id)
+    if not auth.is_admin and child.user_id != auth.user_id:
+        raise HTTPException(403, "Non autorizzato")
+    rows = db.execute(select(GeofenceEvent).where(GeofenceEvent.family_id == auth.family_id,
+                                                 GeofenceEvent.child_id == child_id)
+                      .order_by(GeofenceEvent.created_at.desc()).limit(min(limit, 200))).scalars().all()
+    out = []
+    for e in rows:
+        zone = db.get(SafeZone, e.zone_id)
+        out.append({"id": e.id, "zone": zone.name if zone else "-", "kind": e.kind,
+                    "date": e.created_at.strftime("%d/%m/%Y %H:%M"),
+                    "created_at": e.created_at.isoformat() + "Z", "notified": e.notified})
+    return out
+
+
+@app.get("/location/retention")
+def get_retention(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    fam = db.get(Family, auth.family_id)
+    settings = {}
+    try:
+        settings = json.loads(fam.settings_json or "{}") if fam else {}
+    except (ValueError, TypeError):
+        pass
+    return {"days": _retention_days(db, auth.family_id),
+            "description": f"I rilevamenti GPS vengono conservati per {_retention_days(db, auth.family_id)} giorni e poi eliminati automaticamente."}
+
+
+@app.patch("/location/retention")
+def set_retention(days: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    fam = db.get(Family, auth.family_id)
+    if fam is None:
+        raise HTTPException(404, "Famiglia non trovata")
+    try:
+        settings = json.loads(fam.settings_json or "{}")
+    except (ValueError, TypeError):
+        settings = {}
+    settings["location_retention_days"] = max(1, min(int(days), 365))
+    fam.settings_json = json.dumps(settings)
+    removed = cleanup_location_data(db, auth.family_id)
+    audit(db, auth, "gps.retention.update", "", {"days": days, "removed": removed})
+    db.commit()
+    return {"ok": True, "days": settings["location_retention_days"], "removed": removed}
 
 
 @app.post("/usage")

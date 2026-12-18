@@ -39,6 +39,9 @@ class DeviceStatusActivity : BaseNavActivity() {
         root.addView(permissionCard("Microfono", Manifest.permission.RECORD_AUDIO, 102))
         root.addView(permissionCard("Fotocamera", Manifest.permission.CAMERA, 103))
 
+        root.addView(UiKit.button(this, "📍 Condivisione della posizione", "#3F51B5") {
+            startActivity(Intent(this, LocationSharingActivity::class.java))
+        })
         root.addView(UiKit.button(this, "Aggiorna stato dispositivo") { heartbeat() })
         root.addView(UiKit.button(this, "Condividi posizione adesso", "#2E7D32") { shareLocation() })
         root.addView(UiKit.button(this, "Invia uso app (dichiarazione manuale)", "#455A64") { sendUsage() })
