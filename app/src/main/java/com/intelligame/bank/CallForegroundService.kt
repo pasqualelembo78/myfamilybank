@@ -53,7 +53,7 @@ class CallForegroundService : Service() {
         return builder
             .setSmallIcon(android.R.drawable.ic_menu_call)
             .setContentTitle("MyFamilyBank · verifica attiva")
-            .setContentText(if (type == "video") "Videochiamata in corso · tocca per interrompere" else "Chiamata audio in corso · tocca per interrompere")
+            .setContentText(if (type == "video") "Videochiamata in corso · tocca per interrompere" else "Microfono attivo per chiamata autorizzata · tocca per interrompere")
             .setContentIntent(pending)
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_CALL)
