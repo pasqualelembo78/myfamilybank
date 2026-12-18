@@ -2236,6 +2236,27 @@ def set_call_consent(payload: CallConsentIn, db: Session = Depends(get_db),
         c.revoked_at = now
         c.granted_at = None
     c.updated_at = now
+    # La revoca dal dispositivo del figlio interrompe anche tutte le sessioni
+    # media già accettate: il client riceve hangup e chiude subito il microfono.
+    if not c.enabled:
+        active = db.execute(select(CallSession).where(
+            CallSession.family_id == auth.family_id,
+            CallSession.child_id == child.id,
+            CallSession.status == "accepted",
+        )).scalars().all()
+        for session in active:
+            session.status = "ended"
+            session.ended_at = now
+            session.ended_by = auth.user_id
+            db.add(CallSignal(
+                call_id=session.id, family_id=auth.family_id,
+                sender_role=auth.role, kind="hangup", payload=""
+            ))
+            if session.requested_by:
+                notify(db, session.requested_by, "Sessione terminata",
+                       "Il figlio ha revocato il consenso e la sessione è stata interrotta.",
+                       auth.family_id, kind="call_status",
+                       data_extra={"call_id": session.id, "call_type": session.type, "call_status": "ended"})
     audit(db, auth, "call.consent.enable" if c.enabled else "call.consent.revoke", str(child.id),
           {"permissions_granted": c.permissions_granted, "audio": c.audio, "video": c.video})
     db.commit()
