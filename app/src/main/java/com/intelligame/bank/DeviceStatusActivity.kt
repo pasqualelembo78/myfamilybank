@@ -32,7 +32,7 @@ class DeviceStatusActivity : BaseNavActivity() {
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         status = TextView(this).apply { setTextColor(Color.parseColor(UiKit.TEXT_DIM)); textSize = 12f }
         root.addView(UiKit.title(this, "Il mio dispositivo", "📱"))
-        root.addView(UiKit.subtitle(this, "Chiamate audio/video e ascolto ambientale: ogni ascolto ambientale richiede l’accettazione esplicita sul dispositivo e resta visibile e interrompibile."))
+        root.addView(UiKit.subtitle(this, "Il consenso iniziale al microfono copre chiamate audio e ascolto ambientale; il consenso alla fotocamera copre il video. Le sessioni attive restano sempre indicate e interrompibili."))
         root.addView(status)
 
         root.addView(UiKit.section(this, "Permessi"))
@@ -40,7 +40,7 @@ class DeviceStatusActivity : BaseNavActivity() {
         root.addView(permissionCard("Microfono", Manifest.permission.RECORD_AUDIO, 102))
         root.addView(permissionCard("Fotocamera", Manifest.permission.CAMERA, 103))
 
-        root.addView(UiKit.section(this, "Consenso verifiche audio/video"))
+        root.addView(UiKit.section(this, "Consenso microfono e fotocamera"))
         consentBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(UiKit.card(this, consentBox!!))
         root.addView(UiKit.button(this, "Configura / aggiorna consenso una volta", "#00897B") {
@@ -186,7 +186,7 @@ class DeviceStatusActivity : BaseNavActivity() {
                 return@doAsync
             }
             box.addView(UiKit.row(this, "Stato", if (active && perms) "✅ Attivo (una volta sola)" else "⏸ Non attivo"))
-            box.addView(UiKit.row(this, "Audio", if (o.optBoolean("audio")) "✅ Consentito" else "❌ Non consentito"))
+            box.addView(UiKit.row(this, "Microfono (audio + ascolto ambientale)", if (o.optBoolean("audio")) "✅ Consentito" else "❌ Non consentito"))
             box.addView(UiKit.row(this, "Video", if (o.optBoolean("video")) "✅ Consentito" else "❌ Non consentito"))
             box.addView(UiKit.row(this, "Permessi Android", if (perms) "✅ Concessi dal sistema" else "❌ Da concedere"))
             box.addView(UiKit.button(this, if (active) "Revoca consenso" else "Dai consenso una volta", if (active) "#C62828" else "#2E7D32") {
@@ -226,7 +226,7 @@ class DeviceStatusActivity : BaseNavActivity() {
                 box.addView(UiKit.row(this, "Motivo", c.optString("reason", "Verifica")))
                 box.addView(UiKit.row(this, "Da", c.optString("requested_by_name", "Genitore")))
                 box.addView(UiKit.row(this, "Durata max", "${c.optInt("max_seconds", 300) / 60} min"))
-                if (auto) box.addView(UiKit.row(this, "Consenso", if (c.optString("type") == "ambient") "Accettata esplicitamente · sessione visibile" else "Già dato una volta: apri la sessione per interromperla"))
+                if (auto) box.addView(UiKit.row(this, "Consenso", "Consenso iniziale già dato: sessione visibile e interrompibile"))
                 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 row.addView(halfButton(if (auto) "APRI SESSIONE" else "ACCETTA", "#1565C0") { openCall(c) })
                 if (!auto) row.addView(halfButton("RIFIUTA", "#C62828") { respond(c.optInt("id"), "reject") })
