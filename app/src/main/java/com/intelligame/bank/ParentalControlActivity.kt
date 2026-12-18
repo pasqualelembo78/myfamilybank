@@ -115,11 +115,6 @@ class ParentalControlActivity : BaseNavActivity() {
     }
 
     private fun showCallDialog(type: String) {
-        if (type == "ambient") {
-            if (selectedChildId <= 0) { toast("Seleziona un figlio"); return }
-            showManualCallDialog(type)
-            return
-        }
         if (selectedChildId <= 0) {
             toast("Seleziona un figlio")
             return
@@ -128,6 +123,7 @@ class ParentalControlActivity : BaseNavActivity() {
         doAsync({ ApiClient.get(this, "/calls/consent?child_id=$selectedChildId") }) { consentRes ->
             status.text = ""
             val consent = if (consentRes.ok) consentRes.json() else JSONObject()
+            // Il consenso microfono copre audio e ascolto ambientale; il video ha il proprio consenso.
             val consentOk = consent.optBoolean("enabled", false) && consent.optBoolean("permissions_granted", false) &&
                 (if (type == "video") consent.optBoolean("video", false) else consent.optBoolean("audio", false))
             if (consentOk) {
@@ -155,7 +151,7 @@ class ParentalControlActivity : BaseNavActivity() {
         val input = EditText(this).apply { hint = "Motivo (facoltativo)" }
         android.app.AlertDialog.Builder(this)
             .setTitle(when (type) { "video" -> "Richiedi videochiamata"; "ambient" -> "Richiedi ascolto ambientale"; else -> "Richiedi chiamata audio" })
-            .setMessage(if (type == "ambient") "Melissa riceverà una richiesta esplicita. Il microfono si attiverà soltanto dopo aver premuto ACCETTA e resterà indicato da una notifica visibile. Potrà terminare in qualsiasi momento." else "Il consenso iniziale non risulta attivo su questo dispositivo. Il figlio dovrà accettare la richiesta.")
+            .setMessage(if (type == "ambient") "Il consenso iniziale per questa funzione non risulta attivo. Il figlio dovrà autorizzare la funzione e concedere i permessi Android." else "Il consenso iniziale non risulta attivo su questo dispositivo. Il figlio dovrà accettare la richiesta.")
             .setView(input)
             .setPositiveButton("Invia richiesta") { _, _ ->
                 val p = JSONObject().put("child_id", selectedChildId).put("type", type)
