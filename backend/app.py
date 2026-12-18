@@ -382,7 +382,7 @@ class CallSignal(Base):
 
 
 class CallConsent(Base):
-    """Consenso una-tantum dato sul dispositivo User per audio/video.
+    """Consensi una-tantum separati per chiamate audio, ascolto ambientale e video.
 
     Non sostituisce i permessi Android: `permissions_granted` viene aggiornato
     solo dall'app User dopo che il sistema operativo ha concesso microfono/camera.
@@ -849,7 +849,7 @@ class DeviceTokenIn(BaseModel):
 
 class CallRequestIn(BaseModel):
     child_id: int
-    type: str  # audio|video|ambient (ambient is covered by the one-time microphone consent)
+    type: str  # audio|video|ambient (each requires its own one-time media consent)
     reason: str = ""
     max_minutes: int = 5
 
@@ -2203,7 +2203,7 @@ def calls_config(db: Session = Depends(get_db), auth: Auth = Depends(current_aut
         "supported": ["audio", "video", "ambient"],
         "consent_required": True,
         "consent_mode": "one_time",
-        "one_time_consent_active": any(call_can_auto_accept(consent, t) for t in ("audio", "video")),
+        "one_time_consent_active": any(call_can_auto_accept(consent, t) for t in ("audio", "ambient", "video")),
         "recording": False,
     }
 
