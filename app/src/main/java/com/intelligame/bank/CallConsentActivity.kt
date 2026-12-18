@@ -35,7 +35,7 @@ class CallConsentActivity : AppCompatActivity() {
         if (SessionManager.isAdmin()) { goHome(); return }
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(UiKit.title(this, "Consenso verifiche audio/video", "🎙️"))
+        root.addView(UiKit.title(this, "Consenso microfono e fotocamera", "🎙️"))
         root.addView(UiKit.subtitle(this, "Conferma una sola volta. Il consenso al microfono copre chiamate audio e ascolto ambientale; quello alla fotocamera copre le verifiche video."))
         root.addView(UiKit.card(this,
             UiKit.row(this, "Come funziona", "Dopo questa conferma il genitore può avviare le funzioni selezionate senza chiederti ogni volta di accettare."),
