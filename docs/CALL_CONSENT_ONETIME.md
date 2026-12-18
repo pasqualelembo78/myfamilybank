@@ -25,7 +25,7 @@ Modifica richiesta: non chiedere la conferma a ogni verifica audio/video. Il con
 FCM e notifica in-app usano il sistema esistente; il tap sulla notifica apre direttamente la sessione.
 
 ## Test
-- `python -m pytest backend/tests -q` → **11 passed** (aggiunti `test_call_consent.py`: auto-accettazione, revoca, consenso specifico per audio/video, permessi Android non concessi, isolamento famiglie, divieto per admin di dare il consenso).
+- ``python -m pytest backend/tests -q` e le build Android devono essere eseguiti sul server dopo il pull; non sono stati eseguiti in questa modifica.
 - `assembleUserDebug`, `assembleAdminDebug`, `assembleUserRelease`, `assembleAdminRelease` → **BUILD SUCCESSFUL**.
 
 ## Limiti
