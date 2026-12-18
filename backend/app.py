@@ -706,10 +706,12 @@ def consent_public(c: CallConsent | None, child_id: int = 0) -> dict:
 
 
 def call_can_auto_accept(c: CallConsent | None, call_type: str) -> bool:
+    if c is None:
+        return False
     # Il consenso esplicito al microfono copre sia le chiamate audio sia
     # l'ascolto ambientale; il video richiede anche il consenso alla camera.
     media_allowed = c.audio if call_type in ("audio", "ambient") else c.video
-    return bool(c and c.enabled and c.permissions_granted and media_allowed)
+    return bool(c.enabled and c.permissions_granted and media_allowed)
 
 
 def expire_calls(db: Session, family_id: int | None = None):
