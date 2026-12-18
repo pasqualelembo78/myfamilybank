@@ -13,6 +13,7 @@ object CallConsentStore {
     private const val PREFS = "mfb_call_consent_prefs"
     private const val KEY_SETUP_DONE = "setup_done"
     private const val KEY_AUDIO = "audio"
+    private const val KEY_AMBIENT = "ambient"
     private const val KEY_VIDEO = "video"
     private const val KEY_AT = "granted_at"
 
@@ -20,10 +21,11 @@ object CallConsentStore {
 
     fun isSetupDone(c: Context): Boolean = prefs(c).getBoolean(KEY_SETUP_DONE, false)
 
-    fun markGranted(c: Context, audio: Boolean, video: Boolean) {
+    fun markGranted(c: Context, audio: Boolean, ambient: Boolean, video: Boolean) {
         prefs(c).edit()
             .putBoolean(KEY_SETUP_DONE, true)
             .putBoolean(KEY_AUDIO, audio)
+            .putBoolean(KEY_AMBIENT, ambient)
             .putBoolean(KEY_VIDEO, video)
             .putLong(KEY_AT, System.currentTimeMillis())
             .apply()
@@ -34,6 +36,7 @@ object CallConsentStore {
     }
 
     fun audio(c: Context): Boolean = prefs(c).getBoolean(KEY_AUDIO, true)
+    fun ambient(c: Context): Boolean = prefs(c).getBoolean(KEY_AMBIENT, false)
     fun video(c: Context): Boolean = prefs(c).getBoolean(KEY_VIDEO, true)
 
     fun androidPermissionsGranted(c: Context, needCamera: Boolean = true): Boolean {
