@@ -18,6 +18,8 @@ class ActivitiesActivity : BaseNavActivity() {
     private val members = mutableListOf<JSONObject>()
     private var pendingPhotoActivityId: Int = -1
     private var pendingPhotoNote: String = ""
+    private val verificationValues = arrayOf("nessuna", "foto_facoltativa", "foto_obbligatoria", "videochiamata", "manuale")
+    private val verificationLabels = arrayOf("Nessuna", "Foto facoltativa", "Foto obbligatoria", "Videochiamata live", "Manuale")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,6 +51,7 @@ class ActivitiesActivity : BaseNavActivity() {
                     val card = UiKit.card(this,
                         UiKit.row(this, a.optString("name"), SessionManager.fmtEuro(a.optInt("reward_cents", 0))),
                         UiKit.row(this, "Frequenza", a.optString("frequency", "")),
+                        UiKit.row(this, "Verifica", verificationLabel(a.optString("verification", "foto_facoltativa"))),
                         UiKit.row(this, "Descrizione", a.optString("description", "-"))
                     )
                     if (SessionManager.isAdmin()) {
@@ -68,7 +71,13 @@ class ActivitiesActivity : BaseNavActivity() {
         val desc = EditText(this).apply { hint = "Descrizione" }
         val reward = EditText(this).apply { hint = "Compenso euro (es. 1.00)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL }
         val freq = EditText(this).apply { hint = "Frequenza (giornaliera/settimanale/una_tantum)"; setText("giornaliera") }
+        val verification = Spinner(this)
+        verification.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, verificationLabels).apply {
+            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
         layout.addView(name); layout.addView(desc); layout.addView(reward); layout.addView(freq)
+        layout.addView(TextView(this).apply { text = "Tipo di verifica"; setPadding(0, dp(8), 0, dp(2)) })
+        layout.addView(verification)
         val checks = mutableListOf<CheckBox>()
         if (members.isNotEmpty()) {
             layout.addView(TextView(this).apply { text = "Assegna a:"; setPadding(0, dp(8), 0, dp(4)) })
@@ -84,7 +93,7 @@ class ActivitiesActivity : BaseNavActivity() {
                 val ids = org.json.JSONArray(); checks.filter { it.isChecked }.forEach { ids.put(it.tag as Int) }
                 val p = JSONObject().put("name", name.text.toString().trim()).put("description", desc.text.toString().trim())
                     .put("reward_eur", eur).put("frequency", freq.text.toString().trim().ifBlank { "giornaliera" })
-                    .put("verification", "foto_o_verifica").put("child_ids", ids)
+                    .put("verification", verificationValues.getOrElse(verification.selectedItemPosition) { 1 }).put("child_ids", ids)
                 doAsync({ ApiClient.postJson(this, "/admin/activities", p) }) { r ->
                     toast(if (r.ok) "Attività creata" else r.message()); if (r.ok) load()
                 }
@@ -92,19 +101,48 @@ class ActivitiesActivity : BaseNavActivity() {
     }
 
     private fun showSubmit(a: JSONObject) {
+        val verification = a.optString("verification", "foto_facoltativa")
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
         val note = EditText(this).apply { hint = "Nota (facoltativa)" }
         layout.addView(note)
-        android.app.AlertDialog.Builder(this).setTitle("Richiesta approvazione").setView(layout)
-            .setNeutralButton("Con foto") { _, _ ->
-                pendingPhotoActivityId = a.optInt("id"); pendingPhotoNote = note.text.toString()
-                val pick = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
-                startActivityForResult(pick, 9001)
+        val builder = android.app.AlertDialog.Builder(this)
+            .setTitle(if (verification == "videochiamata") "Verifica live" else "Richiesta approvazione")
+            .setView(layout)
+        when (verification) {
+            "foto_obbligatoria" -> {
+                builder.setMessage("Per questa attività serve una foto.")
+                    .setPositiveButton("Scegli foto") { _, _ -> pickPhoto(a, note.text.toString()) }
+                    .setNegativeButton("Annulla", null)
             }
-            .setPositiveButton("Senza foto") { _, _ ->
-                submit(a.optInt("id"), note.text.toString(), null)
+            "videochiamata" -> {
+                builder.setMessage("Segna l'attività come completata. Il genitore riceverà una notifica e potrà richiedere una verifica audio/video, che partirà solo se accetti.")
+                    .setPositiveButton("Segna completato") { _, _ -> submit(a.optInt("id"), note.text.toString(), null) }
+                    .setNegativeButton("Annulla", null)
             }
-            .setNegativeButton("Annulla", null).show()
+            "nessuna", "manuale" -> {
+                builder.setMessage("Nessuna prova automatica richiesta.")
+                    .setPositiveButton("Invia richiesta") { _, _ -> submit(a.optInt("id"), note.text.toString(), null) }
+                    .setNegativeButton("Annulla", null)
+            }
+            else -> {
+                builder.setNeutralButton("Con foto") { _, _ -> pickPhoto(a, note.text.toString()) }
+                    .setPositiveButton("Senza foto") { _, _ -> submit(a.optInt("id"), note.text.toString(), null) }
+                    .setNegativeButton("Annulla", null)
+            }
+        }
+        builder.show()
+    }
+
+    private fun pickPhoto(a: JSONObject, note: String) {
+        pendingPhotoActivityId = a.optInt("id")
+        pendingPhotoNote = note
+        val pick = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+        startActivityForResult(pick, 9001)
+    }
+
+    private fun verificationLabel(value: String): String {
+        val i = verificationValues.indexOf(value)
+        return if (i >= 0) verificationLabels[i] else value.replace('_', ' ')
     }
 
     private fun submit(activityId: Int, note: String, photoUri: Uri?) {

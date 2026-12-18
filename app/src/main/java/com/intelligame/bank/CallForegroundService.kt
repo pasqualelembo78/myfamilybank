@@ -1,0 +1,63 @@
+package com.intelligame.bank
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.IBinder
+import androidx.core.content.ContextCompat
+
+class CallForegroundService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val callId = intent?.getIntExtra("call_id", 0) ?: 0
+        val type = intent?.getStringExtra("call_type") ?: "audio"
+        startForeground(NOTIFICATION_ID, buildNotification(callId, type))
+        return START_NOT_STICKY
+    }
+
+    private fun buildNotification(callId: Int, type: String): Notification {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(CHANNEL_ID, "Verifiche live", NotificationManager.IMPORTANCE_HIGH)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+        val open = Intent(this, CallSessionActivity::class.java)
+            .putExtra("call_id", callId)
+            .putExtra("call_type", type)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        val pending = PendingIntent.getActivity(this, callId, open, flags)
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(this, CHANNEL_ID)
+        else Notification.Builder(this)
+        return builder
+            .setSmallIcon(android.R.drawable.ic_menu_call)
+            .setContentTitle("MyFamilyBank · verifica attiva")
+            .setContentText(if (type == "video") "Videochiamata in corso · tocca per interrompere" else "Chiamata audio in corso · tocca per interrompere")
+            .setContentIntent(pending)
+            .setOngoing(true)
+            .setCategory(Notification.CATEGORY_CALL)
+            .build()
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "mfb_call_active"
+        private const val NOTIFICATION_ID = 4401
+
+        fun start(context: Context, callId: Int, type: String) {
+            val i = Intent(context, CallForegroundService::class.java)
+                .putExtra("call_id", callId)
+                .putExtra("call_type", type)
+            ContextCompat.startForegroundService(context, i)
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, CallForegroundService::class.java))
+        }
+    }
+}

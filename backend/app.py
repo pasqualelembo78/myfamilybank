@@ -40,9 +40,12 @@ load_env()
 DATABASE_URL = os.environ.get(
     "DATABASE_URL", "postgresql+psycopg2://myfamilybank@localhost:5432/myfamilybank"
 )
-JWT_SECRET = os.environ.get("JWT_SECRET", "change-me")
+JWT_SECRET = os.environ.get("JWT_SECRET", "")
 JWT_TTL_MIN = int(os.environ.get("JWT_TTL_MIN", "43200"))
 PUBLIC_API_BASE = os.environ.get("PUBLIC_API_BASE", "https://mail.mevacoin.com/myfamilybank/api")
+APP_ENV = os.environ.get("APP_ENV", "production").lower()
+if not JWT_SECRET or JWT_SECRET == "change-me" or (APP_ENV != "dev" and len(JWT_SECRET) < 24):
+    raise RuntimeError("JWT_SECRET mancante o insicuro. Imposta JWT_SECRET in backend/.env")
 PHOTO_DIR = BASE / "data" / "photos"
 PHOTO_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -126,7 +129,7 @@ class Activity(Base):
     reward_cents = Column(Integer, nullable=False)
     frequency = Column(String(24), default="giornaliera", nullable=False)
     due_date = Column(String(10), nullable=True)
-    verification = Column(String(24), default="foto_o_verifica", nullable=False)
+    verification = Column(String(24), default="foto_facoltativa", nullable=False)  # nessuna|foto_facoltativa|foto_obbligatoria|videochiamata|manuale
     active = Column(Boolean, default=True, nullable=False)
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
@@ -150,7 +153,9 @@ class Submission(Base):
     day_key = Column(String(10), nullable=False)
     note = Column(Text, default="", nullable=False)
     photo_path = Column(String(300), nullable=True)
-    status = Column(String(16), default="pending", nullable=False)
+    proof_type = Column(String(16), default="none", nullable=False)  # none|photo|audio|video
+    proof_path = Column(String(300), nullable=True)
+    status = Column(String(16), default="pending", nullable=False)  # pending|approved|rejected|proof_requested
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     reviewed_at = Column(DateTime, nullable=True)
     reviewed_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
@@ -226,7 +231,102 @@ class AuditLog(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class Device(Base):
+    __tablename__ = "devices"
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(120), default="Dispositivo", nullable=False)
+    platform = Column(String(20), default="android", nullable=False)
+    last_seen = Column(DateTime, default=datetime.utcnow, nullable=False)
+    status = Column(String(24), default="active", nullable=False)
+
+
+class LocationPing(Base):
+    __tablename__ = "location_pings"
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    lat = Column(String(32), nullable=False)
+    lon = Column(String(32), nullable=False)
+    accuracy = Column(String(32), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class UsageStat(Base):
+    __tablename__ = "usage_stats"
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    day = Column(String(10), nullable=False)
+    package_name = Column(String(200), nullable=False)
+    minutes = Column(Integer, default=0, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class DeviceRule(Base):
+    __tablename__ = "device_rules"
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    daily_limit_minutes = Column(Integer, default=0, nullable=False)
+    bedtime_start = Column(String(5), nullable=True)
+    bedtime_end = Column(String(5), nullable=True)
+    notes = Column(Text, default="", nullable=False)
+
+
+class CallSession(Base):
+    __tablename__ = "call_sessions"
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    requested_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    type = Column(String(16), nullable=False)  # audio|video
+    reason = Column(String(300), default="", nullable=False)
+    status = Column(String(16), default="pending", nullable=False)  # pending|accepted|rejected|cancelled|ended|expired
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    accepted_at = Column(DateTime, nullable=True)
+    ended_at = Column(DateTime, nullable=True)
+    ended_by = Column(Integer, nullable=True)
+    max_seconds = Column(Integer, default=300, nullable=False)
+    consent_at = Column(DateTime, nullable=True)
+
+
+class CallSignal(Base):
+    __tablename__ = "call_signals"
+    id = Column(Integer, primary_key=True)
+    call_id = Column(Integer, ForeignKey("call_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
+    family_id = Column(Integer, nullable=False, index=True)
+    sender_role = Column(String(16), nullable=False)
+    kind = Column(String(32), nullable=False)  # offer|answer|ice|hangup|ready
+    payload = Column(Text, default="", nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 Base.metadata.create_all(engine)
+
+
+def _migrate():
+    # lightweight migrations for existing installs
+    stmts = [
+        "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS proof_type VARCHAR(16) NOT NULL DEFAULT 'none'",
+        "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS proof_path VARCHAR(300)",
+        "ALTER TABLE submissions ALTER COLUMN status TYPE VARCHAR(24)",
+        "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP NULL",
+        "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS kind VARCHAR(32) NOT NULL DEFAULT 'info'",
+        "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS sender_id INTEGER NULL",
+        "ALTER TABLE device_tokens ADD COLUMN IF NOT EXISTS platform VARCHAR(20) NOT NULL DEFAULT 'android'",
+        "ALTER TABLE device_tokens ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP NOT NULL DEFAULT NOW()",
+    ]
+    with engine.begin() as conn:
+        for stmt in stmts:
+            try:
+                conn.exec_driver_sql(stmt)
+            except Exception:
+                pass
+
+_migrate()
 
 
 # ───────────────────────── Helper ─────────────────────────
@@ -402,6 +502,27 @@ def push_to_user(db: Session, user_id: int, title: str, body: str, data: dict | 
             pass
 
 
+def call_public(c: CallSession) -> dict:
+    return {
+        "id": c.id, "child_id": c.child_id, "type": c.type, "reason": c.reason,
+        "status": c.status, "created_at": c.created_at.strftime("%d/%m/%Y %H:%M"),
+        "expires_at": c.expires_at.strftime("%d/%m/%Y %H:%M:%S"),
+        "max_seconds": c.max_seconds,
+    }
+
+def expire_calls(db: Session, family_id: int | None = None):
+    now = datetime.utcnow()
+    q = select(CallSession).where(CallSession.status.in_(["pending", "accepted"]))
+    if family_id:
+        q = q.where(CallSession.family_id == family_id)
+    for c in db.execute(q).scalars().all():
+        if c.status == "pending" and c.expires_at <= now:
+            c.status = "expired"; c.ended_at = now
+        elif c.status == "accepted":
+            start = c.accepted_at or c.created_at
+            if (now - start).total_seconds() > c.max_seconds + 30:
+                c.status = "ended"; c.ended_at = now
+
 def visible_child_ids(db: Session, auth: Auth) -> list[int]:
     if auth.is_admin:
         rows = db.execute(select(Child.id).where(Child.family_id == auth.family_id)).all()
@@ -482,7 +603,7 @@ class ActivityIn(BaseModel):
     reward_eur: float
     frequency: str = "giornaliera"
     due_date: str | None = None
-    verification: str = "foto_o_verifica"
+    verification: str = "foto_facoltativa"  # nessuna|foto_facoltativa|foto_obbligatoria|videochiamata|manuale
     child_ids: list[int] = []
 
 
@@ -509,6 +630,48 @@ class MessageIn(BaseModel):
 class DeviceTokenIn(BaseModel):
     token: str
     platform: str = "android"
+
+
+class CallRequestIn(BaseModel):
+    child_id: int
+    type: str  # audio|video
+    reason: str = ""
+    max_minutes: int = 5
+
+
+class CallRespondIn(BaseModel):
+    action: str  # accept|reject|cancel|end
+
+
+class SignalIn(BaseModel):
+    kind: str  # offer|answer|ice|hangup|ready
+    payload: str = ""
+
+
+class ProofReviewIn(BaseModel):
+    action: str  # approve|reject
+
+
+class LocationIn(BaseModel):
+    child_id: int
+    lat: str
+    lon: str
+    accuracy: str | None = None
+
+
+class UsageIn(BaseModel):
+    child_id: int
+    day: str
+    package_name: str
+    minutes: int
+
+
+class RuleIn(BaseModel):
+    child_id: int
+    daily_limit_minutes: int = 0
+    bedtime_start: str | None = None
+    bedtime_end: str | None = None
+    notes: str = ""
 
 
 # ───────────────────────── Endpoint base ─────────────────────────
@@ -775,10 +938,11 @@ def create_activity(payload: ActivityIn, db: Session = Depends(get_db), auth: Au
     reward = cents(payload.reward_eur)
     if reward <= 0:
         raise HTTPException(400, "Compenso non valido")
+    ver = payload.verification if payload.verification in ("nessuna","foto_facoltativa","foto_obbligatoria","videochiamata","manuale") else "foto_facoltativa"
     a = Activity(
         family_id=auth.family_id, name=payload.name.strip(), description=payload.description,
         reward_cents=reward, frequency=payload.frequency, due_date=payload.due_date,
-        verification=payload.verification, created_by=auth.user_id,
+        verification=ver, created_by=auth.user_id,
     )
     db.add(a)
     db.flush()
@@ -790,10 +954,27 @@ def create_activity(payload: ActivityIn, db: Session = Depends(get_db), auth: Au
     return {"id": a.id, "name": a.name, "reward_cents": a.reward_cents}
 
 
+def _save_upload(photo: UploadFile | None, max_bytes: int = 5 * 1024 * 1024) -> str | None:
+    if not photo or not photo.filename:
+        return None
+    suffix = Path(photo.filename).suffix.lower()[:8] or ".bin"
+    name = secrets.token_hex(16) + suffix
+    target = PHOTO_DIR / name
+    data = photo.file.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise HTTPException(413, "File troppo grande")
+    target.write_bytes(data)
+    try: target.chmod(0o600)
+    except Exception: pass
+    return name
+
+
 @app.post("/submissions", status_code=201)
 async def create_submission(
     activity_id: int = Form(...), note: str = Form(""),
     photo: UploadFile | None = File(None),
+    proof: UploadFile | None = File(None),
+    proof_type: str = Form("photo"),
     db: Session = Depends(get_db), auth: Auth = Depends(current_auth),
 ):
     a = db.execute(
@@ -819,25 +1000,31 @@ async def create_submission(
         select(Submission).where(
             Submission.family_id == auth.family_id, Submission.activity_id == a.id,
             Submission.child_id == child_id, Submission.day_key == day,
-            Submission.status.in_(["pending", "approved"]),
+            Submission.status.in_(["pending", "approved", "proof_requested"]),
         )
     ).scalar_one_or_none()
     if exists:
         raise HTTPException(409, "Richiesta già inviata per oggi")
 
-    photo_path = None
-    if photo and photo.filename:
-        suffix = Path(photo.filename).suffix.lower()[:8]
-        name = secrets.token_hex(16) + suffix
-        target = PHOTO_DIR / name
-        data = await photo.read(5 * 1024 * 1024)
-        target.write_bytes(data)
-        target.chmod(0o600)
-        photo_path = name
+    upload = proof or photo
+    saved = _save_upload(upload)
+    ptype = "none"
+    if saved:
+        ptype = proof_type if proof_type in ("photo","audio","video") else "photo"
 
+    if a.verification == "foto_obbligatoria" and ptype != "photo":
+        raise HTTPException(400, "Per questa attività è richiesta una foto")
+    if a.verification == "videochiamata":
+        # child marks done; admin will request/perform live verification
+        pass
+
+    status = "pending"
+    if a.verification == "manuale" and not saved:
+        status = "pending"
     sub = Submission(
         family_id=auth.family_id, activity_id=a.id, child_id=child_id,
-        day_key=day, note=note[:1000], photo_path=photo_path,
+        day_key=day, note=note[:1000], photo_path=saved if ptype=="photo" else None,
+        proof_type=ptype, proof_path=saved, status=status,
     )
     db.add(sub)
     db.flush()
@@ -845,9 +1032,9 @@ async def create_submission(
         select(User).where(User.family_id == auth.family_id, User.role == "admin")
     ).scalar_one_or_none()
     if admin:
-        notify(db, admin.id, "Nuova richiesta", f"{a.name} richiesto da un figlio", auth.family_id)
+        notify(db, admin.id, "Nuova richiesta", f"{a.name} completata (verifica: {a.verification})", auth.family_id)
     db.commit()
-    return {"id": sub.id, "status": sub.status, "day": day, "photo": bool(photo_path)}
+    return {"id": sub.id, "status": sub.status, "day": day, "proof_type": ptype, "has_proof": bool(saved)}
 
 
 @app.get("/submissions")
@@ -864,9 +1051,11 @@ def submissions(db: Session = Depends(get_db), auth: Auth = Depends(current_auth
             "id": s.id, "activity_id": s.activity_id, "activity": act.name if act else "",
             "child_id": s.child_id, "child": child.name if child else "",
             "note": s.note, "status": s.status, "day": s.day_key,
-            "has_photo": bool(s.photo_path),
+            "has_photo": bool(s.photo_path or s.proof_path),
+            "proof_type": s.proof_type or ("photo" if s.photo_path else "none"),
             "date": s.created_at.strftime("%d/%m/%Y %H:%M"),
             "reward_cents": act.reward_cents if act else 0,
+            "verification": act.verification if act else "manuale",
         })
     return out
 
@@ -876,14 +1065,15 @@ def submission_photo(submission_id: int, db: Session = Depends(get_db), auth: Au
     s = db.execute(
         select(Submission).where(Submission.id == submission_id, Submission.family_id == auth.family_id)
     ).scalar_one_or_none()
-    if s is None or not s.photo_path:
+    name = s.photo_path or (s.proof_path if s and s.proof_type == "photo" else None) if s else None
+    if s is None or not name:
         raise HTTPException(404, "Foto non trovata")
     if not auth.is_admin and s.child_id not in visible_child_ids(db, auth):
         raise HTTPException(403, "Non autorizzato")
-    path = PHOTO_DIR / Path(s.photo_path).name
+    path = PHOTO_DIR / Path(name).name
     if not path.exists():
         raise HTTPException(404, "File non trovato")
-    return FileResponse(path, media_type="image/jpeg")
+    return FileResponse(path)
 
 
 def review_submission(submission_id: int, approve: bool, db: Session, auth: Auth) -> dict:
@@ -1082,6 +1272,97 @@ def send_message(payload: MessageIn, db: Session = Depends(get_db), auth: Auth =
     db.commit()
     return {"ok": True, "id": n.id, "expires_at": expires.isoformat() + "Z"}
 
+# ───────────────────────── Dispositivi / posizione / uso / regole ─────────────────────────
+
+@app.post("/devices/heartbeat")
+def device_heartbeat(name: str = Form("Telefono"), platform: str = Form("android"),
+                     db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    ids = visible_child_ids(db, auth)
+    if not ids:
+        raise HTTPException(403, "Solo un profilo figlio può registrare il dispositivo")
+    child_id = ids[0]
+    dev = db.execute(select(Device).where(Device.family_id==auth.family_id, Device.child_id==child_id)).scalar_one_or_none()
+    if dev is None:
+        dev = Device(family_id=auth.family_id, child_id=child_id, name=name[:120], platform=platform[:20])
+        db.add(dev)
+    else:
+        dev.name = name[:120]; dev.platform = platform[:20]; dev.last_seen = datetime.utcnow(); dev.status = "active"
+    db.commit()
+    return {"ok": True, "device_id": dev.id, "last_seen": dev.last_seen.isoformat()+"Z"}
+
+
+@app.get("/admin/devices")
+def admin_devices(db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    rows = db.execute(select(Device).where(Device.family_id==auth.family_id).order_by(Device.last_seen.desc())).scalars().all()
+    out = []
+    for d in rows:
+        child = db.get(Child, d.child_id)
+        out.append({"id": d.id, "child_id": d.child_id, "child": child.name if child else "", "name": d.name,
+                    "platform": d.platform, "status": d.status, "last_seen": d.last_seen.strftime("%d/%m/%Y %H:%M")})
+    return out
+
+
+@app.post("/locations")
+def post_location(payload: LocationIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    child = require_own_child(db, auth, payload.child_id)
+    row = LocationPing(family_id=auth.family_id, child_id=child.id, lat=str(payload.lat)[:32], lon=str(payload.lon)[:32],
+                       accuracy=str(payload.accuracy)[:32] if payload.accuracy else None)
+    db.add(row); db.commit()
+    return {"ok": True}
+
+
+@app.get("/admin/locations/{child_id}")
+def get_locations(child_id: int, limit: int = 20, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    child_in_family(db, auth.family_id, child_id)
+    rows = db.execute(select(LocationPing).where(LocationPing.family_id==auth.family_id, LocationPing.child_id==child_id)
+                      .order_by(LocationPing.created_at.desc()).limit(min(limit,200))).scalars().all()
+    return [{"lat":r.lat,"lon":r.lon,"accuracy":r.accuracy,"date":r.created_at.strftime("%d/%m/%Y %H:%M")} for r in rows]
+
+
+@app.post("/usage")
+def post_usage(payload: UsageIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    child = require_own_child(db, auth, payload.child_id)
+    row = db.execute(select(UsageStat).where(UsageStat.family_id==auth.family_id, UsageStat.child_id==child.id,
+                     UsageStat.day==payload.day[:10], UsageStat.package_name==payload.package_name[:200])).scalar_one_or_none()
+    if row is None:
+        row = UsageStat(family_id=auth.family_id, child_id=child.id, day=payload.day[:10], package_name=payload.package_name[:200], minutes=max(0,int(payload.minutes)))
+        db.add(row)
+    else:
+        row.minutes = max(0,int(payload.minutes)); row.updated_at = datetime.utcnow()
+    db.commit(); return {"ok": True}
+
+
+@app.get("/admin/usage/{child_id}")
+def get_usage(child_id: int, day: str | None = None, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    child_in_family(db, auth.family_id, child_id)
+    stmt = select(UsageStat).where(UsageStat.family_id==auth.family_id, UsageStat.child_id==child_id)
+    if day: stmt = stmt.where(UsageStat.day==day)
+    rows = db.execute(stmt.order_by(UsageStat.minutes.desc()).limit(200)).scalars().all()
+    return [{"day":r.day,"package_name":r.package_name,"minutes":r.minutes} for r in rows]
+
+
+@app.post("/admin/rules")
+def set_rule(payload: RuleIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    child = child_in_family(db, auth.family_id, payload.child_id)
+    row = db.execute(select(DeviceRule).where(DeviceRule.family_id==auth.family_id, DeviceRule.child_id==child.id)).scalar_one_or_none()
+    if row is None:
+        row = DeviceRule(family_id=auth.family_id, child_id=child.id); db.add(row)
+    row.daily_limit_minutes=max(0,int(payload.daily_limit_minutes)); row.bedtime_start=payload.bedtime_start; row.bedtime_end=payload.bedtime_end; row.notes=(payload.notes or "")[:1000]
+    db.commit(); return {"ok": True}
+
+
+@app.get("/rules")
+def get_rules(child_id: int | None = None, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    ids = visible_child_ids(db, auth)
+    stmt = select(DeviceRule).where(DeviceRule.family_id==auth.family_id)
+    if child_id is not None:
+        if child_id not in ids: raise HTTPException(403, "Non autorizzato")
+        stmt = stmt.where(DeviceRule.child_id==child_id)
+    elif not auth.is_admin:
+        stmt = stmt.where(DeviceRule.child_id.in_(ids))
+    rows = db.execute(stmt).scalars().all()
+    return [{"child_id":r.child_id,"daily_limit_minutes":r.daily_limit_minutes,"bedtime_start":r.bedtime_start,"bedtime_end":r.bedtime_end,"notes":r.notes} for r in rows]
+
 
 @app.post("/devices/register")
 def register_device(payload: DeviceTokenIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
@@ -1098,6 +1379,195 @@ def register_device(payload: DeviceTokenIn, db: Session = Depends(get_db), auth:
         db.add(DeviceToken(family_id=auth.family_id, user_id=auth.user_id, token=tok, platform=(payload.platform or "android")[:20]))
     db.commit()
     return {"ok": True}
+
+# ───────────────────────── Chiamate / verifica live (consenso esplicito) ─────────────────────────
+
+def _ice_servers():
+    # Configurabile da env. Nessuna credenziale hardcoded.
+    # Esempio: TURN_URLS=turn:host:3478,turns:host:5349 TURN_USER=... TURN_PASS=...
+    urls = [u.strip() for u in os.environ.get("TURN_URLS", "").split(",") if u.strip()]
+    stun = [u.strip() for u in os.environ.get("STUN_URLS", "stun:stun.l.google.com:19302").split(",") if u.strip()]
+    servers = []
+    if stun:
+        servers.append({"urls": stun})
+    if urls:
+        entry = {"urls": urls}
+        user = os.environ.get("TURN_USER", "").strip()
+        pwd = os.environ.get("TURN_PASS", "").strip()
+        if user: entry["username"] = user
+        if pwd: entry["credential"] = pwd
+        servers.append(entry)
+    return servers
+
+
+@app.get("/calls/config")
+def calls_config(auth: Auth = Depends(current_auth)):
+    return {
+        "iceServers": _ice_servers(),
+        "max_seconds_default": 300,
+        "supported": ["audio", "video"],
+        "consent_required": True,
+        "recording": False,
+    }
+
+
+@app.post("/calls/request", status_code=201)
+def request_call(payload: CallRequestIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    child = child_in_family(db, auth.family_id, payload.child_id)
+    if not child.user_id:
+        raise HTTPException(400, "Figlio senza account utente")
+    if payload.type not in ("audio", "video"):
+        raise HTTPException(400, "Tipo chiamata non valido")
+    expire_calls(db, auth.family_id)
+    existing = db.execute(select(CallSession).where(
+        CallSession.family_id==auth.family_id, CallSession.child_id==child.id,
+        CallSession.status.in_(["pending","accepted"])
+    )).scalar_one_or_none()
+    if existing:
+        raise HTTPException(409, "Esiste già una richiesta/chiamata attiva per questo figlio")
+    now = datetime.utcnow()
+    max_seconds = max(60, min(int(payload.max_minutes or 5) * 60, 15*60))
+    c = CallSession(
+        family_id=auth.family_id, child_id=child.id, requested_by=auth.user_id,
+        type=payload.type, reason=(payload.reason or "")[:300],
+        status="pending", created_at=now, expires_at=now + timedelta(minutes=2), max_seconds=max_seconds,
+    )
+    db.add(c); db.flush()
+    notify(db, child.user_id, f"Richiesta {payload.type}", (payload.reason or "Il genitore richiede una verifica")[:200],
+           auth.family_id, kind="call_request", sender_id=auth.user_id, expires_at=c.expires_at)
+    audit(db, auth, "call.request", str(c.id), {"type": payload.type, "child_id": child.id})
+    db.commit()
+    return call_public(c)
+
+
+@app.get("/calls")
+def list_calls(status: str | None = None, child_id: int | None = None, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    expire_calls(db, auth.family_id)
+    db.commit()
+    stmt = select(CallSession).where(CallSession.family_id==auth.family_id)
+    if not auth.is_admin:
+        stmt = stmt.where(CallSession.child_id.in_(visible_child_ids(db, auth)))
+    elif child_id is not None:
+        child_in_family(db, auth.family_id, child_id)
+        stmt = stmt.where(CallSession.child_id==child_id)
+    if status:
+        stmt = stmt.where(CallSession.status==status)
+    rows = db.execute(stmt.order_by(CallSession.created_at.desc(), CallSession.id.desc()).limit(100)).scalars().all()
+    out = []
+    for c in rows:
+        d = call_public(c)
+        child = db.get(Child, c.child_id)
+        d["child_name"] = child.name if child else ""
+        d["requested_by_name"] = db.get(User, c.requested_by).name if c.requested_by and db.get(User, c.requested_by) else ""
+        out.append(d)
+    return out
+
+
+@app.get("/calls/{call_id}")
+def get_call(call_id: int, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    expire_calls(db, auth.family_id)
+    c = db.execute(select(CallSession).where(CallSession.id==call_id, CallSession.family_id==auth.family_id)).scalar_one_or_none()
+    if c is None:
+        raise HTTPException(404, "Chiamata non trovata")
+    if not auth.is_admin and c.child_id not in visible_child_ids(db, auth):
+        raise HTTPException(403, "Non autorizzato")
+    db.commit()
+    d = call_public(c)
+    child = db.get(Child, c.child_id)
+    d["child_name"] = child.name if child else ""
+    return d
+
+
+@app.post("/calls/{call_id}/respond")
+def respond_call(call_id: int, payload: CallRespondIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    expire_calls(db, auth.family_id)
+    c = db.execute(select(CallSession).where(CallSession.id==call_id, CallSession.family_id==auth.family_id)).scalar_one_or_none()
+    if c is None:
+        raise HTTPException(404, "Chiamata non trovata")
+    action = payload.action
+    now = datetime.utcnow()
+
+    if action in ("accept","reject"):
+        if auth.is_admin or c.child_id not in visible_child_ids(db, auth):
+            raise HTTPException(403, "Solo il figlio destinatario può accettare o rifiutare")
+        if c.status != "pending":
+            raise HTTPException(409, "Richiesta non più in attesa")
+        if c.expires_at <= now:
+            c.status = "expired"; c.ended_at = now; db.commit()
+            raise HTTPException(409, "Richiesta scaduta")
+        if action == "accept":
+            c.status = "accepted"; c.accepted_at = now; c.consent_at = now
+            c.expires_at = now + timedelta(seconds=c.max_seconds + 60) # window for signaling/session
+            notify(db, c.requested_by, "Chiamata accettata", f"Il figlio ha accettato la richiesta {c.type}.", auth.family_id, kind="call_status")
+            audit(db, auth, "call.accept", str(c.id))
+        else:
+            c.status = "rejected"; c.ended_at = now; c.ended_by = auth.user_id
+            notify(db, c.requested_by, "Chiamata rifiutata", f"Richiesta {c.type} rifiutata.", auth.family_id, kind="call_status")
+            audit(db, auth, "call.reject", str(c.id))
+        db.commit(); return call_public(c)
+
+    if action == "cancel":
+        if not auth.is_admin:
+            raise HTTPException(403, "Solo l'admin può annullare")
+        if c.status not in ("pending","accepted"):
+            raise HTTPException(409, "Chiamata non annullabile")
+        c.status = "cancelled"; c.ended_at = now; c.ended_by = auth.user_id
+        child = db.get(Child, c.child_id)
+        if child and child.user_id:
+            notify(db, child.user_id, "Chiamata annullata", "Il genitore ha annullato la richiesta.", auth.family_id, kind="call_status")
+        audit(db, auth, "call.cancel", str(c.id))
+        db.commit(); return call_public(c)
+
+    if action == "end":
+        if not auth.is_admin and c.child_id not in visible_child_ids(db, auth):
+            raise HTTPException(403, "Non autorizzato")
+        if c.status not in ("pending","accepted"):
+            return call_public(c)
+        c.status = "ended"; c.ended_at = now; c.ended_by = auth.user_id
+        # notify other side
+        if auth.is_admin:
+            child = db.get(Child, c.child_id)
+            if child and child.user_id:
+                notify(db, child.user_id, "Chiamata terminata", "Il genitore ha chiuso la sessione.", auth.family_id, kind="call_status")
+        else:
+            if c.requested_by:
+                notify(db, c.requested_by, "Chiamata terminata", "Il figlio ha chiuso la sessione.", auth.family_id, kind="call_status")
+        db.add(CallSignal(call_id=c.id, family_id=auth.family_id, sender_role=auth.role, kind="hangup", payload=""))
+        audit(db, auth, "call.end", str(c.id))
+        db.commit(); return call_public(c)
+
+    raise HTTPException(400, "Azione non valida")
+
+
+@app.post("/calls/{call_id}/signal", status_code=201)
+def post_signal(call_id: int, payload: SignalIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    expire_calls(db, auth.family_id)
+    c = db.execute(select(CallSession).where(CallSession.id==call_id, CallSession.family_id==auth.family_id)).scalar_one_or_none()
+    if c is None:
+        raise HTTPException(404, "Chiamata non trovata")
+    if not auth.is_admin and c.child_id not in visible_child_ids(db, auth):
+        raise HTTPException(403, "Non autorizzato")
+    if c.status != "accepted":
+        raise HTTPException(409, "La chiamata non è attiva/accettata")
+    if payload.kind not in ("offer","answer","ice","hangup","ready"):
+        raise HTTPException(400, "Tipo segnale non valido")
+    db.add(CallSignal(call_id=c.id, family_id=auth.family_id, sender_role=auth.role, kind=payload.kind, payload=(payload.payload or "")[:20000]))
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/calls/{call_id}/signals")
+def get_signals(call_id: int, after_id: int = 0, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    expire_calls(db, auth.family_id)
+    c = db.execute(select(CallSession).where(CallSession.id==call_id, CallSession.family_id==auth.family_id)).scalar_one_or_none()
+    if c is None:
+        raise HTTPException(404, "Chiamata non trovata")
+    if not auth.is_admin and c.child_id not in visible_child_ids(db, auth):
+        raise HTTPException(403, "Non autorizzato")
+    rows = db.execute(select(CallSignal).where(CallSignal.call_id==call_id, CallSignal.id>after_id).order_by(CallSignal.id.asc()).limit(200)).scalars().all()
+    db.commit()
+    return [{"id":r.id, "sender_role":r.sender_role, "kind":r.kind, "payload":r.payload, "created_at":r.created_at.isoformat()+"Z"} for r in rows]
+
 
 
 @app.get("/savings-goals")

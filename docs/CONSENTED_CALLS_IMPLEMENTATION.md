@@ -1,50 +1,69 @@
-# Integrazione chiamate audio/video con consenso
+# Verifiche live con consenso esplicito
+
+Questa branch implementa richieste audio/video WebRTC tra Admin e figlio senza ascolto nascosto, senza attivazione remota silenziosa e senza registrazione dei contenuti.
 
 ## Stato del repository
 
-Il progetto usa un unico modulo Android Kotlin con product flavors `user` e `admin`, package `com.intelligame.bank` e `com.intelligame.bank.admin`. Il backend è FastAPI + SQLAlchemy e dispone già di JWT, famiglie, figli, notifiche e registrazione dei token dispositivo.
+Il progetto usa un unico modulo Android Kotlin con product flavors `user` e `admin`, package `com.intelligame.bank` e `com.intelligame.bank.admin`. Il backend è FastAPI + SQLAlchemy con JWT, famiglie, figli, notifiche e token dispositivo.
 
-## Architettura prevista
+## Regole di consenso
 
-- L'Admin crea una richiesta `audio` o `video` associata a un `child_id` della propria famiglia.
-- Il backend crea una sessione con stato `pending`, scadenza breve e destinatario legato all'account User del figlio.
-- L'app User mostra il richiedente, il motivo, i sensori richiesti e i pulsanti Accetta/Rifiuta.
-- Solo dopo l'accettazione dell'utente il backend autorizza la segnalazione WebRTC.
-- Il media viaggia peer-to-peer cifrato tramite WebRTC; un servizio TURN viene usato solo quando necessario.
-- Entrambi i partecipanti possono terminare la sessione. Durata massima iniziale: 5 minuti.
-- Nessun contenuto audio/video viene registrato o conservato. Si conservano solo metadati della richiesta e della durata.
+- L'Admin può solo inviare una richiesta: non può aprire microfono o videocamera del figlio.
+- Il figlio vede richiedente, motivo, sensori richiesti e pulsanti `ACCETTA`/`RIFIUTA` in `Il mio dispositivo` o in `Richieste verifica`.
+- Microfono/camera e foreground service partono solo dopo il consenso esplicito dell'utente e la concessione dei permessi Android.
+- Il figlio può rifiutare o chiudere in qualunque momento; l'Admin può annullare o chiudere.
+- La chiamata ha un limite massimo (default 5 minuti, massimo 15 lato backend), con scadenza della richiesta dopo 2 minuti.
+- Viene mostrato un indicatore persistente nella notifica foreground e nel testo della schermata.
+- Il backend registra audit degli eventi ma non salva audio/video.
+- Offer/answer non sono riutilizzabili; i segnali sono autorizzati solo per sessioni `accepted`.
 
-## Modifiche Android necessarie
+## Backend
 
-1. Aggiungere una dipendenza WebRTC Android compatibile con la toolchain del progetto e verificare la disponibilità dell'artefatto Maven.
-2. Aggiungere i permessi `CAMERA`, `RECORD_AUDIO`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CAMERA`, `FOREGROUND_SERVICE_MICROPHONE` e `POST_NOTIFICATIONS` con le condizioni di versione Android appropriate.
-3. Implementare una schermata di richiesta in User e una schermata di chiamata in entrambi i flavor.
-4. Richiedere i permessi runtime solo dopo che il figlio ha premuto Accetta.
-5. Avviare il foreground service solo per una chiamata accettata e visibile; terminare service e PeerConnection alla chiusura.
-6. Non avviare camera o microfono dal ricevimento di una push o da un processo in background.
+Endpoint nuovi in `backend/app.py`:
 
-## Modifiche backend necessarie
+- `GET /calls/config`: configurazione ICE, `consent_required=true`, `recording=false`.
+- `POST /calls/request`: Admin crea richiesta `audio|video`, `max_minutes`, `reason`.
+- `GET /calls`, `GET /calls/{id}`: elenco/dettaglio con filtro `status`.
+- `POST /calls/{id}/respond`: `accept|reject` solo figlio, `cancel` solo Admin, `end` per entrambi.
+- `POST /calls/{id}/signal`: segnali WebRTC `offer|answer|ice|hangup|ready` solo con chiamata `accepted`.
+- `GET /calls/{id}/signals?after_id=...`: polling segnali.
 
-- Tabella `control_call_sessions`: famiglia, figlio, admin, user destinatario, tipo, motivo, stato, scadenza e timestamp.
-- Tabella `control_call_signals`: offer/answer/ICE con mittente e sessione.
-- Endpoint per creare, elencare, accettare/rifiutare, annullare, terminare e scambiare segnali.
-- Ogni endpoint deve verificare JWT, famiglia, ruolo e partecipante effettivo.
-- Token e sessioni devono scadere; offer/answer non devono essere riutilizzabili.
-- Limitare dimensione e frequenza dei segnali; eliminare i segnali a fine sessione secondo una retention breve.
+Le sessioni accettate scadono dopo `max_seconds + 60`. Ogni endpoint verifica JWT, famiglia, ruolo e partecipante effettivo.
 
-## Integrazione con le attività
+Le attività supportano `verification` con valori: `nessuna`, `foto_facoltativa`, `foto_obbligatoria`, `videochiamata`, `manuale`. La modalità `videochiamata` fa segnare il completamento al figlio e lascia all'Admin la richiesta live; il credito resta subordinato all'approvazione esistente.
 
-Riutilizzare `Activity.verification` e `Submission`. Aggiungere una modalità di verifica video che genera una richiesta di chiamata collegata alla submission. Il credito rimane subordinato all'approvazione Admin esistente; una chiamata o una foto non accredita automaticamente denaro.
+## Android
 
-## Sicurezza e collaudo richiesti prima del rilascio
+Flussi principali:
 
-- Fail closed se `JWT_SECRET` non è configurato: il valore di fallback `change-me` non è accettabile in produzione.
-- Rimuovere `usesCleartextTraffic=true` dalla build release e usare HTTPS.
-- Migrare FCM legacy a Firebase HTTP v1 prima di considerare affidabili le push.
-- Non esporre porte di segnalazione o TURN senza autenticazione/credenziali temporanee.
-- Testare due dispositivi Android reali, reti Wi-Fi e mobile, rifiuto, scadenza, revoca permessi, disconnessione, terminazione da entrambi i lati e isolamento tra famiglie.
-- Non dichiarare la funzione operativa finché gli APK non sono compilati e il flusso end-to-end non è verificato.
+- Admin: `Controllo parentale` → seleziona figlio → richiesta Audio/Video → sessione.
+- Figlio: `Il mio dispositivo` → richiesta in arrivo → `ACCETTA` o `RIFIUTA` → sessione.
+- `CallRequestActivity`: storico e gestione richieste.
+- `CallSessionActivity`: WebRTC (peer connection, ICE, offer/answer), permessi runtime, timer e chiusura.
+- `CallForegroundService`: notifica ongoing con indicatore di sessione attiva.
+- Dipendenza WebRTC: `io.github.webrtc-sdk:android:114.5735.10`.
 
-## Vincoli
+La build release usa HTTPS-only (`usesCleartextTraffic=false`) e il backend resta su localhost dietro Apache.
 
-La videocamera e il microfono si attivano esclusivamente dopo l'accettazione esplicita sul dispositivo User e la concessione dei permessi Android. Nessuna registrazione, attivazione invisibile o riattivazione automatica.
+## Configurazione produzione
+
+- `JWT_SECRET` deve essere presente e sicuro; il backend fa fail closed senza un valore valido.
+- Per chiamate affidabili dietro NAT configurare TURN con credenziali temporanee; senza TURN il client usa solo STUN di fallback.
+- Per notifiche push FCM servono `google-services.json` per le due varianti e `FCM_SERVER_KEY`; senza credenziali le richieste sono visibili solo tramite polling in app.
+- Non esporre porte di segnalazione o TURN senza autenticazione.
+
+## Verifica
+
+Verificato in questa branch:
+
+- `python3 -m py_compile backend/app.py`
+- `./build.sh --backend-only --restart`
+- `./build.sh --apk-only` con APK firmati e verificati per entrambe le varianti.
+- Smoke test API con DB temporaneo: `config`, richiesta, ruoli, accettazione, segnali e chiusura.
+
+Da verificare prima del rilascio operativo:
+
+- Test end-to-end su due dispositivi Android reali, Wi-Fi e mobile, rifiuto, scadenza, revoca permessi, disconnessione, terminazione da entrambi i lati e isolamento tra famiglie.
+- Configurazione TURN e, se richiesta, migrazione FCM a HTTP v1.
+
+Nessuna registrazione, attivazione invisibile o riattivazione automatica è prevista.

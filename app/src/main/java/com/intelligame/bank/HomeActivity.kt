@@ -138,7 +138,9 @@ class HomeActivity : BaseNavActivity() {
         quickRow2.addView(spacerH(dp(6)))
         quickRow2.addView(quickChip("👥", "Famiglia", "#3F51B5") { startActivity(Intent(this, FamilyActivity::class.java)) })
         quickRow2.addView(spacerH(dp(6)))
-        quickRow2.addView(quickChip("🎁", "Premi", "#6A1B9A") { startActivity(Intent(this, RewardsActivity::class.java)) })
+        quickRow2.addView(quickChip(if (admin) "🛡️" else "📱", if (admin) "Controllo" else "Dispositivo", "#6A1B9A") {
+            startActivity(Intent(this, if (admin) ParentalControlActivity::class.java else DeviceStatusActivity::class.java))
+        })
         quickRow2.addView(spacerH(dp(6)))
         quickRow2.addView(quickChip("🏦", "Home", "#00BCD4") { refresh() })
         contentRoot.addView(quickRow2)
