@@ -23,6 +23,7 @@ import org.json.JSONObject
 class CallConsentActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var audio: CheckBox
+    private lateinit var ambient: CheckBox
     private lateinit var video: CheckBox
     private var saving = false
 
@@ -43,12 +44,13 @@ class CallConsentActivity : AppCompatActivity() {
             UiKit.row(this, "Controllo", "Puoi terminare la sessione o revocare il consenso in qualsiasi momento.")
         ))
 
-        audio = CheckBox(this).apply { text = "Consenti microfono: chiamate audio e ascolto ambientale"; isChecked = CallConsentStore.audio(this@CallConsentActivity) }
+        audio = CheckBox(this).apply { text = "Consenti chiamate audio"; isChecked = CallConsentStore.audio(this@CallConsentActivity) }
+        ambient = CheckBox(this).apply { text = "Consenti ascolto ambientale (microfono)"; isChecked = CallConsentStore.ambient(this@CallConsentActivity) }
         video = CheckBox(this).apply { text = "Consenti verifiche video (camera)"; isChecked = CallConsentStore.video(this@CallConsentActivity) }
         status = TextView(this).apply { textSize = 12f; setTextColor(Color.parseColor(UiKit.TEXT_DIM)); gravity = Gravity.CENTER }
 
         root.addView(UiKit.section(this, "Cosa consenti"))
-        root.addView(UiKit.card(this, audio, video))
+        root.addView(UiKit.card(this, audio, ambient, video))
         root.addView(UiKit.button(this, "Conferma una volta e continua", "#2E7D32") { confirm() })
         root.addView(UiKit.button(this, "Revoca consenso", "#C62828") { save(false) })
         root.addView(status)
@@ -71,6 +73,7 @@ class CallConsentActivity : AppCompatActivity() {
             val o = r.json()
             if (o.optBoolean("enabled", false)) {
                 audio.isChecked = o.optBoolean("audio", true)
+                ambient.isChecked = o.optBoolean("ambient", false)
                 video.isChecked = o.optBoolean("video", true)
                 status.text = "Consenso attivo sul server. Permessi Android: ${if (CallConsentStore.androidPermissionsGranted(this, video.isChecked)) "concessi" else "da concedere"}."
             } else {
@@ -80,7 +83,7 @@ class CallConsentActivity : AppCompatActivity() {
     }
 
     private fun confirm() {
-        if (!audio.isChecked && !video.isChecked) {
+        if (!audio.isChecked && !ambient.isChecked && !video.isChecked) {
             toast("Seleziona almeno audio o video")
             return
         }
@@ -122,6 +125,7 @@ class CallConsentActivity : AppCompatActivity() {
             .put("child_id", childId)
             .put("enabled", enabled)
             .put("audio", audio.isChecked)
+            .put("ambient", ambient.isChecked)
             .put("video", video.isChecked)
             .put("permissions_granted", enabled && CallConsentStore.androidPermissionsGranted(this, video.isChecked))
         doAsync({ ApiClient.patchJson(this, "/calls/consent", p) }) { r ->
@@ -131,7 +135,7 @@ class CallConsentActivity : AppCompatActivity() {
                 return@doAsync
             }
             if (enabled) {
-                CallConsentStore.markGranted(this, audio.isChecked, video.isChecked)
+                CallConsentStore.markGranted(this, audio.isChecked, ambient.isChecked, video.isChecked)
                 toast("Consenso salvato una volta sola")
                 goHome()
             } else {
