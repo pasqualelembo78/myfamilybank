@@ -112,6 +112,10 @@ class CallSessionActivity : AppCompatActivity() {
         }
         root.addView(remoteContainer)
         root.addView(localContainer)
+        if (callType == "ambient") {
+            remoteContainer?.visibility = View.GONE
+            localContainer?.visibility = View.GONE
+        }
 
         root.addView(TextView(this).apply {
             text = if (callType == "ambient") "🔴 Ascolto ambientale: il microfono del dispositivo figlio è attivo solo dopo l’accettazione esplicita. Notifica visibile e interruzione sempre disponibile. Nessuna registrazione." else "🔴 Microfono/camera attivi solo durante la chiamata, con indicatore visibile. Usa «Chiudi» per interrompere."
