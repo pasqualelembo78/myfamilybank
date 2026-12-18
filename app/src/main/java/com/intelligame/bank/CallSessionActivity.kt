@@ -264,7 +264,7 @@ class CallSessionActivity : AppCompatActivity() {
         if (!hasMediaPermissions()) return
         startedMedia = true
         status("Preparazione media locale...")
-        if (callType != "ambient" || role == "child") CallForegroundService.start(this, callId, if (callType == "ambient") "audio" else callType)
+        if (callType != "ambient" || role == "child") CallForegroundService.start(this, callId, callType)
         thread {
             try {
                 eglBase = EglBase.create()
