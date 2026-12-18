@@ -1,9 +1,9 @@
 from conftest import auth, register_family
 
 
-def client_patch(client, token, child_id, enabled, permissions=True, audio=True, video=True):
+def client_patch(client, token, child_id, enabled, permissions=True, audio=True, video=True, ambient=False):
     return client.patch("/calls/consent", headers=auth(token), json={
-        "child_id": child_id, "enabled": enabled, "audio": audio, "video": video,
+        "child_id": child_id, "enabled": enabled, "audio": audio, "video": video, "ambient": ambient,
         "permissions_granted": permissions,
     })
 
@@ -107,8 +107,18 @@ def test_one_time_consent_is_type_specific(client):
 def test_ambient_audio_uses_one_time_microphone_consent_and_revocation_ends_it(client):
     admin, child_token, child_id = register_family(client, "ambient-explicit@test.local")
 
-    # Il consenso iniziale esplicito al microfono copre anche l'ascolto ambientale.
+    # Il vecchio consenso alle chiamate audio non abilita automaticamente l'ascolto ambientale.
     assert client_patch(client, child_token, child_id, True, True, audio=True, video=False).status_code == 200
+    not_consented = client.post("/calls/request", headers=auth(admin), json={
+        "child_id": child_id, "type": "ambient", "reason": "Verifica ambiente",
+        "max_minutes": 2,
+    })
+    assert not_consented.status_code == 201 and not_consented.json()["status"] == "pending"
+    assert client.post(f"/calls/{not_consented.json()['id']}/respond", headers=auth(admin),
+                       json={"action": "cancel"}).status_code == 200
+
+    # Dopo il consenso ambientale esplicito una tantum, non serve accettare ogni sessione.
+    assert client_patch(client, child_token, child_id, True, True, audio=True, video=False, ambient=True).status_code == 200
     requested = client.post("/calls/request", headers=auth(admin), json={
         "child_id": child_id, "type": "ambient", "reason": "Verifica ambiente",
         "max_minutes": 2,
