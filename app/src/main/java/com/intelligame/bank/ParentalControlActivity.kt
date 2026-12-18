@@ -40,9 +40,10 @@ class ParentalControlActivity : BaseNavActivity() {
         val spinner = Spinner(this).apply { layoutParams = LinearLayout.LayoutParams(-1, -2) }
         root.addView(spinner)
 
-        root.addView(UiKit.section(this, "Verifica live (consenso richiesto)"))
+        root.addView(UiKit.section(this, "Verifica live · ascolto ambientale con accettazione esplicita"))
         val callRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        callRow.addView(halfButton("🎙️ Audio", "#3F51B5") { showCallDialog("audio") })
+        callRow.addView(halfButton("🎙️ Chiamata audio", "#3F51B5") { showCallDialog("audio") })
+        callRow.addView(halfButton("👂 Ascolto ambientale", "#6A1B9A") { showCallDialog("ambient") })
         callRow.addView(halfButton("📹 Video", "#00897B") { showCallDialog("video") })
         root.addView(callRow)
         root.addView(UiKit.button(this, "Apri richieste / sessioni", "#1565C0") {
@@ -114,6 +115,11 @@ class ParentalControlActivity : BaseNavActivity() {
     }
 
     private fun showCallDialog(type: String) {
+        if (type == "ambient") {
+            if (selectedChildId <= 0) { toast("Seleziona un figlio"); return }
+            showManualCallDialog(type)
+            return
+        }
         if (selectedChildId <= 0) {
             toast("Seleziona un figlio")
             return
@@ -148,8 +154,8 @@ class ParentalControlActivity : BaseNavActivity() {
     private fun showManualCallDialog(type: String) {
         val input = EditText(this).apply { hint = "Motivo (facoltativo)" }
         android.app.AlertDialog.Builder(this)
-            .setTitle(if (type == "video") "Richiedi videochiamata" else "Richiedi chiamata audio")
-            .setMessage("Il consenso iniziale non risulta attivo su questo dispositivo. Il figlio dovrà accettare la richiesta.")
+            .setTitle(when (type) { "video" -> "Richiedi videochiamata"; "ambient" -> "Richiedi ascolto ambientale"; else -> "Richiedi chiamata audio" })
+            .setMessage(if (type == "ambient") "Melissa riceverà una richiesta esplicita. Il microfono si attiverà soltanto dopo aver premuto ACCETTA e resterà indicato da una notifica visibile. Potrà terminare in qualsiasi momento." else "Il consenso iniziale non risulta attivo su questo dispositivo. Il figlio dovrà accettare la richiesta.")
             .setView(input)
             .setPositiveButton("Invia richiesta") { _, _ ->
                 val p = JSONObject().put("child_id", selectedChildId).put("type", type)
