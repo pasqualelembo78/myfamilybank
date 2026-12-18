@@ -27,6 +27,11 @@ class CallSessionActivity : AppCompatActivity() {
     private var localContainer: FrameLayout? = null
     private var remoteContainer: FrameLayout? = null
     private var actionBox: LinearLayout? = null
+    private var controlsBox: LinearLayout? = null
+    private var muteBtn: TextView? = null
+    private var videoBtn: TextView? = null
+    private var audioMuted = false
+    private var videoHidden = false
 
     private var eglBase: EglBase? = null
     private var pcFactory: PeerConnectionFactory? = null
@@ -115,6 +120,16 @@ class CallSessionActivity : AppCompatActivity() {
 
         actionBox = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         root.addView(actionBox)
+        controlsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        muteBtn = controlBtn("Muto OFF", "#455A64") { toggleMute() }
+        videoBtn = controlBtn("Camera OFF", "#37474F") { toggleVideo() }
+        controlsBox?.addView(muteBtn)
+        if (callType == "video") controlsBox?.addView(videoBtn)
+        root.addView(controlsBox)
         root.addView(UiKit.button(this, "Chiudi / Termina", "#C62828") { endCall("end") })
         setContentView(ScrollView(this).apply { setBackgroundColor(Color.parseColor(UiKit.BG)); addView(root) })
 
@@ -262,6 +277,8 @@ class CallSessionActivity : AppCompatActivity() {
                 runOnUiThread {
                     status("Connessione protetta attiva. Microfono/camera sotto controllo.")
                     startedAtMs = System.currentTimeMillis()
+                    controlsBox?.visibility = View.VISIBLE
+                    refreshControlButtons()
                 }
                 if (role == "admin") makeOffer() else sendSignal("ready", "{}")
                 runOnUiThread { drainPendingSignals() }
@@ -501,6 +518,47 @@ class CallSessionActivity : AppCompatActivity() {
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) }
         isClickable = true
         setOnClickListener { onClick() }
+    }
+
+    private fun controlBtn(label: String, color: String, onClick: () -> Unit) = TextView(this).apply {
+        text = label
+        setTextColor(Color.WHITE)
+        textSize = 14f
+        gravity = Gravity.CENTER
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        tag = color
+        background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor(color)) }
+        layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) }
+        isClickable = true
+        setOnClickListener { onClick() }
+    }
+
+    private fun refreshControlButtons() {
+        muteBtn?.text = if (audioMuted) "Muto ON" else "Muto OFF"
+        (muteBtn?.background as? android.graphics.drawable.GradientDrawable)?.setColor(
+            Color.parseColor(if (audioMuted) "#6D4C41" else "#455A64")
+        )
+        videoBtn?.text = if (videoHidden) "Camera ON" else "Camera OFF"
+        (videoBtn?.background as? android.graphics.drawable.GradientDrawable)?.setColor(
+            Color.parseColor(if (videoHidden) "#6D4C41" else "#37474F")
+        )
+    }
+
+    private fun toggleMute() {
+        val track = localAudioTrack ?: return
+        audioMuted = !audioMuted
+        track.setEnabled(!audioMuted)
+        refreshControlButtons()
+        status(if (audioMuted) "Microfono disattivato localmente." else "Microfono riattivato.")
+    }
+
+    private fun toggleVideo() {
+        val track = localVideoTrack ?: return
+        videoHidden = !videoHidden
+        track.setEnabled(!videoHidden)
+        localContainer?.visibility = if (videoHidden) View.INVISIBLE else View.VISIBLE
+        refreshControlButtons()
+        status(if (videoHidden) "Camera nascosta localmente." else "Camera riattivata.")
     }
 
     override fun onDestroy() {
