@@ -284,7 +284,15 @@ class CallSessionActivity : AppCompatActivity() {
                 )
                 createLocalTracks()
                 pc?.let { conn ->
-                    localAudioTrack?.let { conn.addTrack(it, listOf("ARDAMS")) }
+                    if (callType == "ambient" && role == "admin") {
+                        // Receiver-only transceiver: the parent never opens or publishes its microphone.
+                        conn.addTransceiver(
+                            MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO,
+                            RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY)
+                        )
+                    } else {
+                        localAudioTrack?.let { conn.addTrack(it, listOf("ARDAMS")) }
+                    }
                     localVideoTrack?.let { conn.addTrack(it, listOf("ARDAMS")) }
                 }
                 runOnUiThread {
@@ -328,10 +336,10 @@ class CallSessionActivity : AppCompatActivity() {
     }
 
     private fun createLocalTracks() {
-        val audioSource = pcFactory!!.createAudioSource(MediaConstraints())
-        localAudioTrack = pcFactory!!.createAudioTrack("ARDAMSa0", audioSource)
-        // Ambient mode is strictly one-way: the admin endpoint never publishes its microphone.
-        if (callType == "ambient" && role == "admin") localAudioTrack?.setEnabled(false)
+        if (!(callType == "ambient" && role == "admin")) {
+            val audioSource = pcFactory!!.createAudioSource(MediaConstraints())
+            localAudioTrack = pcFactory!!.createAudioTrack("ARDAMSa0", audioSource)
+        }
         if (callType == "video") {
             val helper = SurfaceTextureHelper.create("CaptureThread", eglBase!!.eglBaseContext)
             videoCapturer = createCameraCapturer()
