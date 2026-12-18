@@ -40,7 +40,7 @@ class ParentalControlActivity : BaseNavActivity() {
         val spinner = Spinner(this).apply { layoutParams = LinearLayout.LayoutParams(-1, -2) }
         root.addView(spinner)
 
-        root.addView(UiKit.section(this, "Verifica live · ascolto ambientale con accettazione esplicita"))
+        root.addView(UiKit.section(this, "Verifica live · consenso iniziale per audio, video e ascolto ambientale"))
         val callRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         callRow.addView(halfButton("🎙️ Chiamata audio", "#3F51B5") { showCallDialog("audio") })
         callRow.addView(halfButton("👂 Ascolto ambientale", "#6A1B9A") { showCallDialog("ambient") })
