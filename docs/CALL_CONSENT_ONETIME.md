@@ -26,7 +26,7 @@ FCM e notifica in-app usano il sistema esistente; il tap sulla notifica apre dir
 
 ## Test
 - ``python -m pytest backend/tests -q` e le build Android devono essere eseguiti sul server dopo il pull; non sono stati eseguiti in questa modifica.
-- `assembleUserDebug`, `assembleAdminDebug`, `assembleUserRelease`, `assembleAdminRelease` → **BUILD SUCCESSFUL**.
+- Le build Android (`assembleUserDebug`, `assembleAdminDebug`, `assembleUserRelease`, `assembleAdminRelease`) sono da eseguire dopo il pull; non sono state verificate in questa modifica.
 
 ## Limiti
 - La conferma una sola volta resta una scelta esplicita dell'utente: se revoca, il flusso torna a quello con ACCETTA per chiamata. Il microfono e la fotocamera non vengono attivati in background senza una sessione visibile; Android mantiene i propri indicatori e vincoli sui servizi in primo piano.
