@@ -32,7 +32,7 @@ class DeviceStatusActivity : BaseNavActivity() {
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         status = TextView(this).apply { setTextColor(Color.parseColor(UiKit.TEXT_DIM)); textSize = 12f }
         root.addView(UiKit.title(this, "Il mio dispositivo", "📱"))
-        root.addView(UiKit.subtitle(this, "Consenso audio/video dato una sola volta, revocabile. Ogni chiamata resta visibile e interrompibile."))
+        root.addView(UiKit.subtitle(this, "Chiamate audio/video e ascolto ambientale: ogni ascolto ambientale richiede l’accettazione esplicita sul dispositivo e resta visibile e interrompibile."))
         root.addView(status)
 
         root.addView(UiKit.section(this, "Permessi"))
@@ -222,11 +222,11 @@ class DeviceStatusActivity : BaseNavActivity() {
                 if (st !in listOf("pending", "accepted")) continue
                 found = true
                 val auto = st == "accepted"
-                box.addView(UiKit.row(this, if (c.optString("type") == "video") "📹 Videochiamata" else "🎙️ Chiamata audio", st))
+                box.addView(UiKit.row(this, when (c.optString("type")) { "video" -> "📹 Videochiamata"; "ambient" -> "👂 Ascolto ambientale"; else -> "🎙️ Chiamata audio" }, st))
                 box.addView(UiKit.row(this, "Motivo", c.optString("reason", "Verifica")))
                 box.addView(UiKit.row(this, "Da", c.optString("requested_by_name", "Genitore")))
                 box.addView(UiKit.row(this, "Durata max", "${c.optInt("max_seconds", 300) / 60} min"))
-                if (auto) box.addView(UiKit.row(this, "Consenso", "Già dato una volta: apri la sessione per interromperla"))
+                if (auto) box.addView(UiKit.row(this, "Consenso", if (c.optString("type") == "ambient") "Accettazione esplicita richiesta" else "Già dato una volta: apri la sessione per interromperla"))
                 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 row.addView(halfButton(if (auto) "APRI SESSIONE" else "ACCETTA", "#1565C0") { openCall(c) })
                 if (!auto) row.addView(halfButton("RIFIUTA", "#C62828") { respond(c.optInt("id"), "reject") })
