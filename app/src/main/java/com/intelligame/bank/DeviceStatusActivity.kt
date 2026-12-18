@@ -32,7 +32,7 @@ class DeviceStatusActivity : BaseNavActivity() {
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         status = TextView(this).apply { setTextColor(Color.parseColor(UiKit.TEXT_DIM)); textSize = 12f }
         root.addView(UiKit.title(this, "Il mio dispositivo", "📱"))
-        root.addView(UiKit.subtitle(this, "Il consenso iniziale al microfono copre chiamate audio e ascolto ambientale; il consenso alla fotocamera copre il video. Le sessioni attive restano sempre indicate e interrompibili."))
+        root.addView(UiKit.subtitle(this, "I consensi iniziali per chiamate audio, ascolto ambientale e video sono separati. Le sessioni attive restano sempre indicate e interrompibili."))
         root.addView(status)
 
         root.addView(UiKit.section(this, "Permessi"))
@@ -186,7 +186,8 @@ class DeviceStatusActivity : BaseNavActivity() {
                 return@doAsync
             }
             box.addView(UiKit.row(this, "Stato", if (active && perms) "✅ Attivo (una volta sola)" else "⏸ Non attivo"))
-            box.addView(UiKit.row(this, "Microfono (audio + ascolto ambientale)", if (o.optBoolean("audio")) "✅ Consentito" else "❌ Non consentito"))
+            box.addView(UiKit.row(this, "Chiamate audio", if (o.optBoolean("audio")) "✅ Consentito" else "❌ Non consentito"),
+                UiKit.row(this, "Ascolto ambientale", if (o.optBoolean("ambient")) "✅ Consentito" else "❌ Non consentito"))
             box.addView(UiKit.row(this, "Video", if (o.optBoolean("video")) "✅ Consentito" else "❌ Non consentito"))
             box.addView(UiKit.row(this, "Permessi Android", if (perms) "✅ Concessi dal sistema" else "❌ Da concedere"))
             box.addView(UiKit.button(this, if (active) "Revoca consenso" else "Dai consenso una volta", if (active) "#C62828" else "#2E7D32") {
