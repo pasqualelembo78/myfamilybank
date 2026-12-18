@@ -118,7 +118,7 @@ class CallSessionActivity : AppCompatActivity() {
         }
 
         root.addView(TextView(this).apply {
-            text = if (callType == "ambient") "🔴 Ascolto ambientale: il microfono del dispositivo figlio è attivo solo dopo l’accettazione esplicita. Notifica visibile e interruzione sempre disponibile. Nessuna registrazione." else "🔴 Microfono/camera attivi solo durante la chiamata, con indicatore visibile. Usa «Chiudi» per interrompere."
+            text = if (callType == "ambient") "🔴 Ascolto ambientale: il microfono del dispositivo figlio si attiva dopo il consenso iniziale esplicito e solo durante una sessione avviata. Notifica visibile e interruzione sempre disponibile. Nessuna registrazione." else "🔴 Microfono/camera attivi solo durante la chiamata, con indicatore visibile. Usa «Chiudi» per interrompere."
             setTextColor(Color.parseColor("#FFCC80"))
             textSize = 12f
             setPadding(0, dp(8), 0, dp(8))
