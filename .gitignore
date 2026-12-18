@@ -1,0 +1,27 @@
+# Gradle / Android
+.gradle/
+**/build/
+local.properties
+*.iml
+.idea/
+.DS_Store
+
+# Signing / secrets
+keystore.properties
+*.keystore
+*.jks
+*.pem
+*.key
+.env
+backend/.env
+backend/.env.*
+
+# Runtime data / backups
+backend/data/
+backend/__pycache__/
+*.pyc
+backup/
+dist/
+
+# Local temp
+*.log
