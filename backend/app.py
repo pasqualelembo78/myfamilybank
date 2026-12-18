@@ -381,6 +381,26 @@ class CallSignal(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class CallConsent(Base):
+    """Consenso una-tantum dato sul dispositivo User per audio/video.
+
+    Non sostituisce i permessi Android: `permissions_granted` viene aggiornato
+    solo dall'app User dopo che il sistema operativo ha concesso microfono/camera.
+    """
+    __tablename__ = "call_consents"
+    __table_args__ = (UniqueConstraint("child_id", name="uq_call_consent_child"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    enabled = Column(Boolean, default=False, nullable=False)
+    audio = Column(Boolean, default=True, nullable=False)
+    video = Column(Boolean, default=True, nullable=False)
+    permissions_granted = Column(Boolean, default=False, nullable=False)
+    granted_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
 Base.metadata.create_all(engine)
 
 
@@ -661,6 +681,37 @@ def call_public(c: CallSession) -> dict:
         "max_seconds": c.max_seconds,
     }
 
+def _consent_for(db: Session, child_id: int, create: bool = False) -> CallConsent | None:
+    row = db.execute(select(CallConsent).where(CallConsent.child_id == child_id)).scalar_one_or_none()
+    if row is None and create:
+        child = db.get(Child, child_id)
+        row = CallConsent(family_id=child.family_id, child_id=child_id)
+        db.add(row); db.flush()
+    return row
+
+
+def consent_public(c: CallConsent | None, child_id: int = 0) -> dict:
+    if c is None:
+        return {"child_id": child_id, "enabled": False, "audio": True, "video": True,
+                "permissions_granted": False, "granted_at": None, "revoked_at": None,
+                "updated_at": None, "mode": "one_time"}
+    return {
+        "child_id": c.child_id, "enabled": c.enabled, "audio": c.audio, "video": c.video,
+        "permissions_granted": c.permissions_granted,
+        "granted_at": c.granted_at.isoformat() + "Z" if c.granted_at else None,
+        "revoked_at": c.revoked_at.isoformat() + "Z" if c.revoked_at else None,
+        "updated_at": c.updated_at.isoformat() + "Z",
+        "mode": "one_time",
+    }
+
+
+def call_can_auto_accept(c: CallConsent | None, call_type: str) -> bool:
+    return bool(
+        c and c.enabled and c.permissions_granted and
+        (c.audio if call_type == "audio" else c.video)
+    )
+
+
 def expire_calls(db: Session, family_id: int | None = None):
     now = datetime.utcnow()
     q = select(CallSession).where(CallSession.status.in_(["pending", "accepted"]))
@@ -740,6 +791,13 @@ class MemberIn(BaseModel):
     avatar: str = "👦"
 
 
+class MemberUpdateIn(BaseModel):
+    name: str | None = None
+    username: str | None = None
+    pin: str | None = None
+    avatar: str | None = None
+
+
 class TransactionIn(BaseModel):
     child_id: int
     amount_eur: float
@@ -792,6 +850,14 @@ class CallRequestIn(BaseModel):
 
 class CallRespondIn(BaseModel):
     action: str  # accept|reject|cancel|end
+
+
+class CallConsentIn(BaseModel):
+    child_id: int
+    enabled: bool
+    audio: bool = True
+    video: bool = True
+    permissions_granted: bool = False
 
 
 class SignalIn(BaseModel):
@@ -949,8 +1015,10 @@ def current_family(db: Session = Depends(get_db), auth: Auth = Depends(current_a
 
 def serialize_child(db: Session, c: Child) -> dict:
     w = wallet_for(db, c.family_id, c.id)
+    user = db.get(User, c.user_id) if c.user_id else None
     return {
         "id": c.id, "name": c.name, "avatar": c.avatar,
+        "username": user.username if user else None,
         "wallet_id": w.id,
         "balance_cents": balance_of(db, w.id),
         "balance_eur": euro(balance_of(db, w.id)),
@@ -984,6 +1052,64 @@ def create_member(payload: MemberIn, db: Session = Depends(get_db), auth: Auth =
     audit(db, auth, "family.member.create", child.name)
     db.commit()
     return serialize_child(db, child)
+
+
+@app.patch("/family/members/{child_id}")
+def update_member(child_id: int, payload: MemberUpdateIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    child = child_in_family(db, auth.family_id, child_id)
+    user = db.get(User, child.user_id) if child.user_id else None
+
+    if payload.username is not None:
+        username = payload.username.strip().lower()
+        if not username:
+            raise HTTPException(400, "Username non valido")
+        taken = db.execute(
+            select(User).where(User.username == username, User.id != user.id if user else True)
+        ).scalar_one_or_none()
+        if taken is not None:
+            raise HTTPException(409, "Username già usato")
+
+    if payload.name is not None:
+        name = payload.name.strip()
+        if not name:
+            raise HTTPException(400, "Nome non valido")
+        child.name = name
+        if user is not None:
+            user.name = name
+    if payload.username is not None and user is not None:
+        user.username = username
+    if payload.pin is not None:
+        pin = payload.pin.strip()
+        if len(pin) < 4:
+            raise HTTPException(400, "PIN deve avere almeno 4 cifre")
+        if user is None:
+            raise HTTPException(404, "Utente del figlio non trovato")
+        user.pin_hash = hash_secret(pin)
+    if payload.avatar is not None:
+        child.avatar = payload.avatar.strip()[:40] or child.avatar
+
+    audit(db, auth, "family.member.update", child.name)
+    db.commit()
+    return serialize_child(db, child)
+
+
+@app.delete("/family/members/{child_id}")
+def delete_member(child_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    child = child_in_family(db, auth.family_id, child_id)
+    user = db.get(User, child.user_id) if child.user_id else None
+    name = child.name
+
+    # I record collegati al profilo figlio vengono rimossi a cascata dal DB.
+    db.delete(child)
+    db.flush()
+    # L'utente non ha FK verso children: va rimosso esplicitamente per evitare
+    # account orfani ancora in grado di fare login.
+    if user is not None and user.family_id == auth.family_id and user.role == "child":
+        db.delete(user)
+
+    audit(db, auth, "family.member.delete", name, {"child_id": child_id})
+    db.commit()
+    return {"ok": True}
 
 
 @app.get("/wallets")
@@ -2061,14 +2187,59 @@ def _ice_servers(user_id: int | None = None):
 
 
 @app.get("/calls/config")
-def calls_config(auth: Auth = Depends(current_auth)):
+def calls_config(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    ids = visible_child_ids(db, auth)
+    consent = _consent_for(db, ids[0]) if ids else None
     return {
         "iceServers": _ice_servers(auth.user_id),
         "max_seconds_default": 300,
         "supported": ["audio", "video"],
         "consent_required": True,
+        "consent_mode": "one_time",
+        "one_time_consent_active": any(call_can_auto_accept(consent, t) for t in ("audio", "video")),
         "recording": False,
     }
+
+
+@app.get("/calls/consent")
+def get_call_consent(child_id: int | None = None, db: Session = Depends(get_db),
+                     auth: Auth = Depends(current_auth)):
+    ids = visible_child_ids(db, auth)
+    if not ids:
+        raise HTTPException(403, "Nessun profilo figlio associato")
+    target = child_id if child_id is not None else ids[0]
+    if target not in ids:
+        raise HTTPException(403, "Non autorizzato")
+    return consent_public(_consent_for(db, target), target)
+
+
+@app.patch("/calls/consent")
+def set_call_consent(payload: CallConsentIn, db: Session = Depends(get_db),
+                     auth: Auth = Depends(current_auth)):
+    # Il consenso può essere dato/revocato solo dal dispositivo User del figlio.
+    if auth.is_admin:
+        raise HTTPException(403, "Solo il dispositivo User può configurare il consenso")
+    child = child_in_family(db, auth.family_id, payload.child_id)
+    if child.user_id != auth.user_id:
+        raise HTTPException(403, "Puoi configurare solo il tuo dispositivo")
+    c = _consent_for(db, child.id, create=True)
+    was_enabled = c.enabled
+    c.enabled = bool(payload.enabled)
+    c.audio = bool(payload.audio)
+    c.video = bool(payload.video)
+    c.permissions_granted = bool(payload.permissions_granted)
+    now = datetime.utcnow()
+    if c.enabled and not was_enabled:
+        c.granted_at = now
+        c.revoked_at = None
+    elif not c.enabled:
+        c.revoked_at = now
+        c.granted_at = None
+    c.updated_at = now
+    audit(db, auth, "call.consent.enable" if c.enabled else "call.consent.revoke", str(child.id),
+          {"permissions_granted": c.permissions_granted, "audio": c.audio, "video": c.video})
+    db.commit()
+    return consent_public(c)
 
 
 @app.post("/calls/request", status_code=201)
@@ -2087,16 +2258,40 @@ def request_call(payload: CallRequestIn, db: Session = Depends(get_db), auth: Au
         raise HTTPException(409, "Esiste già una richiesta/chiamata attiva per questo figlio")
     now = datetime.utcnow()
     max_seconds = max(60, min(int(payload.max_minutes or 5) * 60, 15*60))
+
+    # Se il dispositivo User ha dato il consenso una sola volta e i permessi
+    # Android risultano concessi, la verifica parte senza chiedere di nuovo
+    # all'utente. In caso contrario resta il flusso con ACCETTA/RIFIUTA.
+    consent = _consent_for(db, child.id)
+    auto = call_can_auto_accept(consent, payload.type)
+    status = "accepted" if auto else "pending"
     c = CallSession(
         family_id=auth.family_id, child_id=child.id, requested_by=auth.user_id,
         type=payload.type, reason=(payload.reason or "")[:300],
-        status="pending", created_at=now, expires_at=now + timedelta(minutes=2), max_seconds=max_seconds,
+        status=status, created_at=now,
+        expires_at=now + timedelta(seconds=max_seconds + 60) if auto else now + timedelta(minutes=2),
+        accepted_at=now if auto else None, consent_at=now if auto else None,
+        max_seconds=max_seconds,
     )
     db.add(c); db.flush()
-    notify(db, child.user_id, f"Richiesta {payload.type}", (payload.reason or "Il genitore richiede una verifica")[:200],
-           auth.family_id, kind="call_request", sender_id=auth.user_id, expires_at=c.expires_at,
-           data_extra={"call_id": c.id, "call_type": payload.type, "call_status": "pending"})
-    audit(db, auth, "call.request", str(c.id), {"type": payload.type, "child_id": child.id})
+    if auto:
+        title = f"Verifica {payload.type} avviata"
+        body = (payload.reason or "Verifica familiare")[:180] + " · consenso già dato, indicatore visibile"
+        kind = "call_status"
+        data = {"call_id": c.id, "call_type": payload.type, "call_status": "accepted"}
+    else:
+        title = f"Richiesta {payload.type}"
+        body = (payload.reason or "Il genitore richiede una verifica")[:200]
+        kind = "call_request"
+        data = {"call_id": c.id, "call_type": payload.type, "call_status": "pending"}
+    notify(db, child.user_id, title, body, auth.family_id, kind=kind,
+           sender_id=auth.user_id, expires_at=c.expires_at, data_extra=data)
+    if auto:
+        notify(db, auth.user_id, "Verifica avviata", f"{child.name} ha il consenso attivo per {payload.type}.",
+               auth.family_id, kind="call_status",
+               data_extra={"call_id": c.id, "call_type": payload.type, "call_status": "accepted"})
+    audit(db, auth, "call.auto_accept" if auto else "call.request", str(c.id),
+          {"type": payload.type, "child_id": child.id})
     db.commit()
     return call_public(c)
 

@@ -55,6 +55,8 @@ class FamilyActivity : BaseNavActivity() {
                         card.addView(actions)
                         val actions2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                         actions2.addView(smallBtn("✉️ Messaggio") { showMessageDialog(cid, name) })
+                        actions2.addView(smallBtn("✏️ Modifica") { showEditChild(m) })
+                        actions2.addView(smallBtn("🗑️ Rimuovi") { confirmDeleteChild(cid, name) })
                         card.addView(actions2)
                     }
                     list.addView(card)
@@ -87,6 +89,46 @@ class FamilyActivity : BaseNavActivity() {
                     toast(if (r.ok) "Figlio creato" else r.message()); if (r.ok) load()
                 }
             }.setNegativeButton("Annulla", null).show()
+    }
+
+    private fun showEditChild(m: JSONObject) {
+        val cid = m.optInt("id")
+        val name = m.optString("name")
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
+        val nameField = EditText(this).apply { hint = "Nome figlio"; setText(name) }
+        val userField = EditText(this).apply { hint = "Username"; setText(m.optString("username")) }
+        val pinField = EditText(this).apply {
+            hint = "Nuovo PIN (lascia vuoto per mantenere quello attuale)"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        }
+        val avatarField = EditText(this).apply { hint = "Avatar (emoji)"; setText(m.optString("avatar", "👦")) }
+        layout.addView(nameField); layout.addView(userField); layout.addView(pinField); layout.addView(avatarField)
+        android.app.AlertDialog.Builder(this).setTitle("Modifica $name").setView(layout)
+            .setPositiveButton("Salva") { _, _ ->
+                val newName = nameField.text.toString().trim()
+                val newUser = userField.text.toString().trim()
+                if (newName.isBlank()) { toast("Nome obbligatorio"); return@setPositiveButton }
+                if (newUser.isBlank()) { toast("Username obbligatorio"); return@setPositiveButton }
+                val p = JSONObject().put("name", newName).put("username", newUser)
+                    .put("avatar", avatarField.text.toString().trim().ifBlank { "👦" })
+                val pin = pinField.text.toString()
+                if (pin.isNotBlank()) p.put("pin", pin)
+                doAsync({ ApiClient.patchJson(this, "/family/members/$cid", p) }) { r ->
+                    toast(if (r.ok) "Figlio aggiornato" else r.message()); if (r.ok) load()
+                }
+            }.setNegativeButton("Annulla", null).show()
+    }
+
+    private fun confirmDeleteChild(cid: Int, name: String) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Rimuovi $name?")
+            .setMessage("Il profilo, l'account e tutti i dati collegati (movimenti, attività, zone, premi) verranno eliminati. Questa operazione non è reversibile.")
+            .setPositiveButton("Rimuovi") { _, _ ->
+                doAsync({ ApiClient.delete(this, "/family/members/$cid") }) { r ->
+                    toast(if (r.ok) "Figlio rimosso" else r.message()); if (r.ok) load()
+                }
+            }
+            .setNegativeButton("Annulla", null).show()
     }
 
     private fun showMoneyDialog(childId: Int, name: String, kind: String) {

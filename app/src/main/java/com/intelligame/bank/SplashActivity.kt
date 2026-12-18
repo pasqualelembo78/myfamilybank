@@ -15,6 +15,7 @@ class SplashActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppLog.install(this)
         SessionManager.init(this)
 
         val root = LinearLayout(this).apply {
@@ -35,7 +36,11 @@ class SplashActivity : AppCompatActivity() {
 
         Handler(Looper.getMainLooper()).postDelayed({
             if (isFinishing || isDestroyed) return@postDelayed
-            val next = if (SessionManager.isLoggedIn(this)) HomeActivity::class.java else LoginActivity::class.java
+            val next = when {
+                !SessionManager.isLoggedIn(this) -> LoginActivity::class.java
+                !SessionManager.isAdmin() && !CallConsentStore.isSetupDone(this) -> CallConsentActivity::class.java
+                else -> HomeActivity::class.java
+            }
             startActivity(Intent(this, next))
             finish()
         }, 700)

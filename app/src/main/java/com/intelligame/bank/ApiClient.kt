@@ -58,6 +58,7 @@ object ApiClient {
             }
             return read(conn)
         } catch (e: Exception) {
+            AppLog.e("API", "Multipart ${path} fallito: ${e.message}", e)
             return ApiResult(false, 0, "Errore di rete: ${e.message}")
         } finally {
             conn.disconnect()
@@ -72,6 +73,7 @@ object ApiClient {
             }
             read(conn)
         } catch (e: Exception) {
+            AppLog.e("API", "${method} ${path} fallito: ${e.message}", e)
             ApiResult(false, 0, "Errore di rete: ${e.message}")
         } finally {
             conn.disconnect()

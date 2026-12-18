@@ -22,6 +22,7 @@ class DeviceStatusActivity : BaseNavActivity() {
     private lateinit var root: LinearLayout
     private lateinit var status: TextView
     private var callsBox: LinearLayout? = null
+    private var consentBox: LinearLayout? = null
     private val handler = Handler(Looper.getMainLooper())
     private var polling = false
 
@@ -31,13 +32,20 @@ class DeviceStatusActivity : BaseNavActivity() {
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         status = TextView(this).apply { setTextColor(Color.parseColor(UiKit.TEXT_DIM)); textSize = 12f }
         root.addView(UiKit.title(this, "Il mio dispositivo", "📱"))
-        root.addView(UiKit.subtitle(this, "Vedi lo stato e decidi tu quando accettare una verifica live."))
+        root.addView(UiKit.subtitle(this, "Consenso audio/video dato una sola volta, revocabile. Ogni chiamata resta visibile e interrompibile."))
         root.addView(status)
 
         root.addView(UiKit.section(this, "Permessi"))
         root.addView(permissionCard("Posizione", Manifest.permission.ACCESS_FINE_LOCATION, 101))
         root.addView(permissionCard("Microfono", Manifest.permission.RECORD_AUDIO, 102))
         root.addView(permissionCard("Fotocamera", Manifest.permission.CAMERA, 103))
+
+        root.addView(UiKit.section(this, "Consenso verifiche audio/video"))
+        consentBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(UiKit.card(this, consentBox!!))
+        root.addView(UiKit.button(this, "Configura / aggiorna consenso una volta", "#00897B") {
+            startActivity(Intent(this, CallConsentActivity::class.java))
+        })
 
         root.addView(UiKit.button(this, "📍 Condivisione della posizione", "#3F51B5") {
             startActivity(Intent(this, LocationSharingActivity::class.java))
@@ -60,7 +68,7 @@ class DeviceStatusActivity : BaseNavActivity() {
 
         root.addView(UiKit.section(this, "Privacy"))
         root.addView(UiKit.card(this,
-            UiKit.row(this, "Microfono/Camera", "Solo dopo ACCETTA"),
+            UiKit.row(this, "Microfono/Camera", "Dopo consenso una volta; indicatore visibile"),
             UiKit.row(this, "Indicatore", "Sempre visibile durante la chiamata"),
             UiKit.row(this, "Registrazione", "Nessuna registrazione salvata"),
             UiKit.row(this, "Interruzione", "Sempre disponibile")
@@ -68,13 +76,14 @@ class DeviceStatusActivity : BaseNavActivity() {
 
         setContentView(UiKit.scroll(this, root))
         heartbeat()
+        loadConsent()
         loadCalls()
         startPolling()
     }
 
     override fun onResume() {
         super.onResume()
-        if (SessionManager.isLoggedIn(this)) loadCalls()
+        if (SessionManager.isLoggedIn(this)) { loadConsent(); loadCalls() }
     }
 
     private fun permissionCard(label: String, permission: String, code: Int): LinearLayout {
@@ -155,9 +164,51 @@ class DeviceStatusActivity : BaseNavActivity() {
         }
     }
 
+    private fun loadConsent() {
+        val box = consentBox ?: return
+        doAsync({ ApiClient.get(this, "/calls/consent") }) { r ->
+            box.removeAllViews()
+            if (!r.ok) {
+                box.addView(UiKit.row(this, "Errore", r.message()))
+                return@doAsync
+            }
+            val o = r.json()
+            val active = o.optBoolean("enabled", false)
+            val perms = o.optBoolean("permissions_granted", false)
+            // Se Android ha revocato i permessi, il backend non deve più auto-accettare.
+            if (active && perms && !CallConsentStore.androidPermissionsGranted(this, o.optBoolean("video", true))) {
+                val fix = JSONObject().put("child_id", SessionManager.childId(this)).put("enabled", true)
+                    .put("audio", o.optBoolean("audio", true)).put("video", o.optBoolean("video", true))
+                    .put("permissions_granted", false)
+                doAsync({ ApiClient.patchJson(this, "/calls/consent", fix) }) { rr ->
+                    if (rr.ok) loadConsent()
+                }
+                return@doAsync
+            }
+            box.addView(UiKit.row(this, "Stato", if (active && perms) "✅ Attivo (una volta sola)" else "⏸ Non attivo"))
+            box.addView(UiKit.row(this, "Audio", if (o.optBoolean("audio")) "✅ Consentito" else "❌ Non consentito"))
+            box.addView(UiKit.row(this, "Video", if (o.optBoolean("video")) "✅ Consentito" else "❌ Non consentito"))
+            box.addView(UiKit.row(this, "Permessi Android", if (perms) "✅ Concessi dal sistema" else "❌ Da concedere"))
+            box.addView(UiKit.button(this, if (active) "Revoca consenso" else "Dai consenso una volta", if (active) "#C62828" else "#2E7D32") {
+                if (!active) {
+                    startActivity(Intent(this, CallConsentActivity::class.java))
+                } else {
+                    val p = JSONObject().put("child_id", SessionManager.childId(this)).put("enabled", false)
+                        .put("audio", o.optBoolean("audio", true)).put("video", o.optBoolean("video", true))
+                        .put("permissions_granted", false)
+                    doAsync({ ApiClient.patchJson(this, "/calls/consent", p) }) { rr ->
+                        if (rr.ok) CallConsentStore.markRevoked(this)
+                        toast(if (rr.ok) "Consenso revocato" else rr.message())
+                        loadConsent()
+                    }
+                }
+            })
+        }
+    }
+
     private fun loadCalls() {
         val box = callsBox ?: return
-        doAsync({ ApiClient.get(this, "/calls?status=pending") }) { r ->
+        doAsync({ ApiClient.get(this, "/calls") }) { r ->
             box.removeAllViews()
             if (!r.ok) {
                 box.addView(UiKit.row(this, "Errore", r.message()))
@@ -167,14 +218,19 @@ class DeviceStatusActivity : BaseNavActivity() {
             var found = false
             for (i in 0 until a.length()) {
                 val c = a.getJSONObject(i)
-                if (c.optString("status") != "pending") continue
+                val st = c.optString("status")
+                if (st !in listOf("pending", "accepted")) continue
                 found = true
-                box.addView(UiKit.row(this, if (c.optString("type") == "video") "📹 Videochiamata" else "🎙️ Chiamata audio", c.optString("reason", "Verifica")))
+                val auto = st == "accepted"
+                box.addView(UiKit.row(this, if (c.optString("type") == "video") "📹 Videochiamata" else "🎙️ Chiamata audio", st))
+                box.addView(UiKit.row(this, "Motivo", c.optString("reason", "Verifica")))
                 box.addView(UiKit.row(this, "Da", c.optString("requested_by_name", "Genitore")))
                 box.addView(UiKit.row(this, "Durata max", "${c.optInt("max_seconds", 300) / 60} min"))
+                if (auto) box.addView(UiKit.row(this, "Consenso", "Già dato una volta: apri la sessione per interromperla"))
                 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                row.addView(halfButton("ACCETTA", "#2E7D32") { openCall(c) })
-                row.addView(halfButton("RIFIUTA", "#C62828") { respond(c.optInt("id"), "reject") })
+                row.addView(halfButton(if (auto) "APRI SESSIONE" else "ACCETTA", "#1565C0") { openCall(c) })
+                if (!auto) row.addView(halfButton("RIFIUTA", "#C62828") { respond(c.optInt("id"), "reject") })
+                else row.addView(halfButton("TERMINA", "#C62828") { respond(c.optInt("id"), "end") })
                 box.addView(row)
             }
             if (!found) box.addView(UiKit.row(this, "Nessuna richiesta in arrivo"))

@@ -22,6 +22,7 @@ class CallSessionActivity : AppCompatActivity() {
     private var callType = "audio"
     private var role = "admin"
     private var childName = "il figlio"
+    private var initialCallStatus = ""
     private var statusText: TextView? = null
     private var timerText: TextView? = null
     private var localContainer: FrameLayout? = null
@@ -71,6 +72,7 @@ class CallSessionActivity : AppCompatActivity() {
         callType = intent.getStringExtra("call_type") ?: "audio"
         childName = intent.getStringExtra("child_name").takeUnless { it.isNullOrBlank() } ?: "il figlio"
         role = if (SessionManager.isAdmin()) "admin" else "child"
+        initialCallStatus = intent.getStringExtra("call_status") ?: ""
         maxSeconds = intent.getIntExtra("max_seconds", 300)
 
         if (callId <= 0) {
@@ -112,7 +114,7 @@ class CallSessionActivity : AppCompatActivity() {
         root.addView(localContainer)
 
         root.addView(TextView(this).apply {
-            text = "🔴 Microfono/camera attivi solo dopo ACCETTA. Usa «Chiudi» per interrompere."
+            text = "🔴 Microfono/camera attivi solo durante la chiamata, con indicatore visibile. Usa «Chiudi» per interrompere."
             setTextColor(Color.parseColor("#FFCC80"))
             textSize = 12f
             setPadding(0, dp(8), 0, dp(8))
@@ -136,9 +138,13 @@ class CallSessionActivity : AppCompatActivity() {
         setContentView(ScrollView(this).apply { setBackgroundColor(Color.parseColor(UiKit.BG)); addView(root) })
 
         if (role == "child") {
-            status("Richiesta ricevuta. Accetta solo se vuoi avviare la verifica.")
-            actionBox?.addView(actionBtn("ACCETTA", "#2E7D32") { onAccept() })
-            actionBox?.addView(actionBtn("RIFIUTA", "#C62828") { respond("reject") })
+            if (initialCallStatus == "accepted") {
+                status("Verifica autorizzata dal consenso dato una volta. Avvio connessione sicura…")
+            } else {
+                status("Richiesta ricevuta. Puoi ancora rifiutare questa verifica.")
+                actionBox?.addView(actionBtn("ACCETTA", "#2E7D32") { onAccept() })
+                actionBox?.addView(actionBtn("RIFIUTA", "#C62828") { respond("reject") })
+            }
         } else {
             status("In attesa che $childName accetti...")
         }
@@ -214,10 +220,11 @@ class CallSessionActivity : AppCompatActivity() {
                     when (call.optString("status")) {
                         "pending" -> if (role == "admin") status("In attesa che $childName accetti...")
                         "accepted" -> {
+                            if (role == "child") actionBox?.removeAllViews()
                             if (startedAtMs == 0L) startedAtMs = System.currentTimeMillis()
                             if (!startedMedia && missingMediaPermissions().isEmpty()) startMediaAndPeer()
                             else if (!startedMedia) {
-                                status("Accettata. Concedi i permessi per avviare la verifica.")
+                                status("Consenso attivo. Concedi i permessi Android per avviare la verifica.")
                                 ActivityCompat.requestPermissions(this, missingMediaPermissions().toTypedArray(), 82)
                             }
                         }

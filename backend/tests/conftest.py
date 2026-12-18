@@ -48,7 +48,8 @@ def auth(token):
     return {"Authorization": f"Bearer {token}"}
 
 
-def register_family(client, email="admin@test.local"):
+def register_family(client, email="admin@test.local", child_username=None):
+    username = child_username or "figlio" + str(abs(hash(email)) % 100000)
     r = client.post("/auth/register", json={
         "family_name": "Famiglia Test",
         "admin_name": "Genitore",
@@ -56,7 +57,7 @@ def register_family(client, email="admin@test.local"):
         "password": "Password123",
         "pin": "1234",
         "child_name": "Figlio",
-        "child_username": "figlio" + str(abs(hash(email)) % 100000),
+        "child_username": username,
         "child_pin": "4321",
     })
     assert r.status_code == 200, r.text
@@ -67,7 +68,7 @@ def register_family(client, email="admin@test.local"):
     })
     if child.status_code != 200:
         child = client.post("/auth/login", json={
-            "identifier": "figlio" + str(abs(hash(email)) % 100000),
+            "identifier": username,
             "secret": "4321",
         })
     assert child.status_code == 200, child.text

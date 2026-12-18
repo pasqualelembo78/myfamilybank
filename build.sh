@@ -5,7 +5,7 @@
 # Script di build e avvio backend per MyFamilyBank.
 #
 # Uso:
-#   ./build.sh              # genera APK release (user + admin) e avvia/verifica il backend
+#   ./build.sh              # genera APK release (user + admin) e avvia/riavvia il backend
 #   ./build.sh --apk-only   # genera solo i due APK release
 #   ./build.sh --backend-only   # avvia/verifica solo il backend
 #   ./build.sh --restart    # riavvia il backend (oltre alla build APK)
@@ -35,7 +35,7 @@ PORT="${BANK_BACKEND_PORT:-5110}"
 HOST="${BANK_BACKEND_HOST:-0.0.0.0}"
 LOG="${BANK_LOG:-/tmp/myfamilybank_backend.log}"
 MIN_FREE_MB="${BANK_MIN_FREE_MB:-200}"
-RESTART=0
+RESTART=1
 ACTION="build"
 DO_APK=1
 DO_BACKEND=1
@@ -183,6 +183,13 @@ build_apks() {
         echo ">> $(basename "$apk"): firmato OK"
         "$AAPT2" dump badging "$apk" 2>/dev/null | grep '^package:' || true
     done
+
+    local PUB_DIR="/var/www/huntix.it/bank"
+    mkdir -p "$PUB_DIR"
+    cp -f "$ROOT_DIR/dist/MyFamilyBank-user-release.apk" "$PUB_DIR/user.apk"
+    cp -f "$ROOT_DIR/dist/MyFamilyBank-admin-release.apk" "$PUB_DIR/admin.apk"
+    chmod 644 "$PUB_DIR/user.apk" "$PUB_DIR/admin.apk"
+    echo ">> APK copiati in $PUB_DIR (user.apk, admin.apk)"
 }
 
 if [ "$ACTION" = "status" ]; then

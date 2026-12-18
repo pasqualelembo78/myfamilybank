@@ -15,6 +15,7 @@ class LoginActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppLog.install(this)
         SessionManager.init(this)
         if (SessionManager.isLoggedIn(this)) { goHome(); return }
 
@@ -196,7 +197,9 @@ class LoginActivity : AppCompatActivity() {
     }
 
     private fun goHome() {
-        startActivity(Intent(this, HomeActivity::class.java))
+        val next = if (!SessionManager.isAdmin() && !CallConsentStore.isSetupDone(this))
+            CallConsentActivity::class.java else HomeActivity::class.java
+        startActivity(Intent(this, next))
         finish()
     }
 

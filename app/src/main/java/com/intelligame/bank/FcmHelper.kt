@@ -49,8 +49,10 @@ object FcmHelper {
         createChannel(context)
         val kind = data["kind"] ?: ""
         val isCall = kind == "call_request" || kind == "call_status"
+        val isCallStarted = isCall && data["call_status"] == "accepted"
         val isLocation = kind == "geofence" || kind == "location_alert"
         val target = when {
+            isCallStarted -> CallSessionActivity::class.java
             isCall && SessionManager.isAdmin() -> CallRequestActivity::class.java
             isCall -> DeviceStatusActivity::class.java
             isLocation && SessionManager.isAdmin() -> LocationTrackingActivity::class.java

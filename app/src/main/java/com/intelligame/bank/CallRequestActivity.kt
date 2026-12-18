@@ -21,7 +21,7 @@ class CallRequestActivity : BaseNavActivity() {
         status = TextView(this).apply { setTextColor(Color.parseColor(UiKit.TEXT_DIM)); textSize = 12f }
         box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(UiKit.title(this, "Richieste verifica", "📞"))
-        root.addView(UiKit.subtitle(this, "Le richieste audio/video restano valide solo con consenso esplicito."))
+        root.addView(UiKit.subtitle(this, "Consenso dato una volta sul dispositivo User: le verifiche partono senza nuova conferma. Puoi sempre terminare la sessione."))
         root.addView(status)
         root.addView(box!!)
         root.addView(UiKit.button(this, "Aggiorna", "#455A64") { load() })

@@ -144,6 +144,12 @@ class HomeActivity : BaseNavActivity() {
         quickRow2.addView(spacerH(dp(6)))
         quickRow2.addView(quickChip("🏦", "Home", "#00BCD4") { refresh() })
         contentRoot.addView(quickRow2)
+
+        val quickRow3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, -2).also { it.bottomMargin = dp(8) } }
+        quickRow3.addView(quickChip("📄", "Log app", "#455A64") { startActivity(Intent(this, AppLogActivity::class.java)) })
+        quickRow3.addView(spacerH(dp(6)))
+        quickRow3.addView(spacer()); quickRow3.addView(spacer()); quickRow3.addView(spacer())
+        contentRoot.addView(quickRow3)
     }
 
     private fun refresh() {
