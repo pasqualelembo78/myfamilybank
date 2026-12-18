@@ -17,7 +17,22 @@ class CallForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val callId = intent?.getIntExtra("call_id", 0) ?: 0
         val type = intent?.getStringExtra("call_type") ?: "audio"
-        startForeground(NOTIFICATION_ID, buildNotification(callId, type))
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val fgsType = if (type == "video")
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                else android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                startForeground(NOTIFICATION_ID, buildNotification(callId, type), fgsType)
+            } else {
+                startForeground(NOTIFICATION_ID, buildNotification(callId, type))
+            }
+        } catch (e: SecurityException) {
+            AppLog.e("CALL", "FGS startForeground negato: ${e.message}", e)
+            stopSelf()
+        } catch (e: Exception) {
+            AppLog.e("CALL", "FGS avvio fallito: ${e.message}", e)
+            stopSelf()
+        }
         return START_NOT_STICKY
     }
 

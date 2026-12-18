@@ -18,7 +18,10 @@ class GoalsActivity : BaseNavActivity() {
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         status = TextView(this).apply { setTextColor(Color.parseColor(UiKit.TEXT_DIM)); textSize = 12f }
         list.addView(UiKit.title(this, "Obiettivi di risparmio", "🎯"))
-        list.addView(UiKit.subtitle(this, "Metti da parte per qualcosa di importante"))
+        list.addView(UiKit.subtitle(this, "Scegli un traguardo (es. bici/gioco) e segui quanto manca: la barra usa il saldo attuale del portafoglio."))
+        if (!SessionManager.isAdmin()) {
+            list.addView(UiKit.card(this, UiKit.row(this, "Come funziona", "Crea un obiettivo, poi risparmia con attività/premi: quando il saldo raggiunge l'importo, sei al 100%.")))
+        }
         list.addView(status)
         list.addView(UiKit.button(this, "➕ Nuovo obiettivo", "#F57C00") { showCreate() })
         setContentView(UiKit.scroll(this, list))
@@ -29,13 +32,21 @@ class GoalsActivity : BaseNavActivity() {
         status.text = "Caricamento..."
         thread {
             val gr = ApiClient.get(this, "/savings-goals")
-            val mr = ApiClient.get(this, "/family/members")
+            val mr = if (SessionManager.isAdmin()) ApiClient.get(this, "/family/members") else ApiClient.get(this, "/wallets")
             runOnUiThread {
-                while (list.childCount > 4) list.removeViewAt(4)
-                if (mr.ok) { members.clear(); val a = mr.arr(); for (i in 0 until a.length()) members.add(a.getJSONObject(i)) }
+                while (list.childCount > (if (SessionManager.isAdmin()) 4 else 5)) list.removeViewAt(if (SessionManager.isAdmin()) 4 else 5)
+                if (SessionManager.isAdmin()) {
+                    if (mr.ok) { members.clear(); val a = mr.arr(); for (i in 0 until a.length()) members.add(a.getJSONObject(i)) }
+                } else {
+                    if (mr.ok && mr.arr().length() > 0) {
+                        val bal = mr.arr().getJSONObject(0).optInt("balance_cents", 0)
+                        status.tag = bal
+                    }
+                }
                 if (!gr.ok) { status.text = "Errore: ${gr.message()}"; return@runOnUiThread }
                 val arr = gr.arr()
-                status.text = if (arr.length() == 0) "Nessun obiettivo. Creane uno!" else "${arr.length()} obiettivi"
+                val balInfo = (status.tag as? Int)?.let { " · saldo ${SessionManager.fmtEuro(it)}" } ?: ""
+                status.text = if (arr.length() == 0) "Nessun obiettivo. Creane uno!" + balInfo else "${arr.length()} obiettivi" + balInfo
                 for (i in 0 until arr.length()) {
                     val g = arr.getJSONObject(i)
                     val pct = g.optInt("percent", 0)
@@ -74,6 +85,10 @@ class GoalsActivity : BaseNavActivity() {
                 override fun onNothingSelected(p: AdapterView<*>?) {}
             }
             layout.addView(TextView(this).apply { text = "Per:" }); layout.addView(spinner)
+        } else if (!SessionManager.isAdmin() && selectedChildId <= 0) {
+            status.text = "Profilo figlio non collegato. Esci e rientra."
+            Toast.makeText(this, "Profilo figlio non collegato", Toast.LENGTH_SHORT).show()
+            return
         }
 
         android.app.AlertDialog.Builder(this).setTitle("Nuovo obiettivo").setView(layout)

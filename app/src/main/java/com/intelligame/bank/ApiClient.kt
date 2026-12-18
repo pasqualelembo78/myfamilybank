@@ -30,6 +30,18 @@ object ApiClient {
     fun patchJson(ctx: Context, path: String, payload: JSONObject): ApiResult =
         request(ctx, "PATCH", path, payload.toString(), "application/json")
     fun delete(ctx: Context, path: String): ApiResult = request(ctx, "DELETE", path, null)
+    fun getBytes(ctx: Context, path: String): Pair<Boolean, ByteArray?> {
+        val conn = open(ctx, "GET", path, null, false)
+        return try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            val bytes = stream.use { it.readBytes() }
+            if (code in 200..299) true to bytes else { AppLog.w("API", "GET \$path -> \$code"); false to null }
+        } catch (e: Exception) {
+            AppLog.e("API", "GET bytes \$path fallito: \${e.message}", e)
+            false to null
+        } finally { conn.disconnect() }
+    }
     fun postForm(ctx: Context, path: String, fields: Map<String, String>, idem: Boolean = false): ApiResult {
         val body = fields.entries.joinToString("&") { (k, v) ->
             java.net.URLEncoder.encode(k, "UTF-8") + "=" + java.net.URLEncoder.encode(v, "UTF-8")

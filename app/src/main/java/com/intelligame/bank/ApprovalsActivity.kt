@@ -45,12 +45,17 @@ class ApprovalsActivity : BaseNavActivity() {
                         val s = a.getJSONObject(i)
                         val st = s.optString("status")
                         if (st == "pending") pendingCount++
+                        val hasPhoto = s.optBoolean("has_photo", false)
                         val card = UiKit.card(this,
                             UiKit.row(this, s.optString("activity", "Attività"), stLabel(st)),
                             UiKit.row(this, "Figlio", s.optString("child", "-")),
                             UiKit.row(this, "Data", s.optString("date", s.optString("day", ""))),
-                            UiKit.row(this, "Nota", s.optString("note", "-").ifBlank { "-" })
+                            UiKit.row(this, "Nota", s.optString("note", "-").ifBlank { "-" }),
+                            UiKit.row(this, "Foto", if (hasPhoto) "📎 Allegata" else "Nessuna")
                         )
+                        if (hasPhoto) {
+                            card.addView(actionBtn("Vedi foto", "#1565C0") { showPhoto(s.optInt("id")) })
+                        }
                         if (SessionManager.isAdmin() && st == "pending") {
                             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                             row.addView(actionBtn("Approva", "#2E7D32") { reviewSub(s.optInt("id"), true) })
@@ -108,6 +113,32 @@ class ApprovalsActivity : BaseNavActivity() {
         val path = "/admin/redemptions/$id/" + if (approve) "approve" else "reject"
         doAsync({ ApiClient.postJson(this, path, JSONObject()) }) { r ->
             runOnUiThread { Toast.makeText(this, if (r.ok) "Fatto" else r.message(), Toast.LENGTH_SHORT).show(); if (r.ok) load() }
+        }
+    }
+
+    private fun showPhoto(submissionId: Int) {
+        status.text = "Carico foto..."
+        thread {
+            val (ok, bytes) = try { ApiClient.getBytes(this, "/submissions/$submissionId/photo") } catch (e: Exception) { AppLog.e("UI", "Errore download foto: ${e.message}", e); false to null }
+            runOnUiThread {
+                status.text = ""
+                if (!ok || bytes == null || bytes.isEmpty()) {
+                    Toast.makeText(this, "Foto non disponibile", Toast.LENGTH_SHORT).show(); return@runOnUiThread
+                }
+                val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                if (bmp == null) { Toast.makeText(this, "Foto non leggibile", Toast.LENGTH_SHORT).show(); return@runOnUiThread }
+                val img = android.widget.ImageView(this).apply {
+                    adjustViewBounds = true
+                    setImageBitmap(bmp)
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                }
+                val scroll = android.widget.ScrollView(this).apply { addView(img) }
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Foto attività")
+                    .setView(scroll)
+                    .setPositiveButton("Chiudi", null)
+                    .show()
+            }
         }
     }
 }
