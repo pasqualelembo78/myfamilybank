@@ -36,14 +36,14 @@ class CallConsentActivity : AppCompatActivity() {
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(UiKit.title(this, "Consenso verifiche audio/video", "🎙️"))
-        root.addView(UiKit.subtitle(this, "Conferma una sola volta. Non verrà richiesto di nuovo a ogni verifica."))
+        root.addView(UiKit.subtitle(this, "Conferma una sola volta. Il consenso al microfono copre chiamate audio e ascolto ambientale; quello alla fotocamera copre le verifiche video."))
         root.addView(UiKit.card(this,
-            UiKit.row(this, "Come funziona", "Dopo questa conferma il genitore può avviare una verifica senza chiederti di nuovo."),
-            UiKit.row(this, "Visibilità", "Microfono/camera si attivano solo durante la chiamata, con indicatore sempre visibile."),
+            UiKit.row(this, "Come funziona", "Dopo questa conferma il genitore può avviare le funzioni selezionate senza chiederti ogni volta di accettare."),
+            UiKit.row(this, "Visibilità", "Quando microfono o fotocamera sono in uso, Android e l'app mostrano indicatori e notifica visibili. Non vengono effettuate registrazioni."),
             UiKit.row(this, "Controllo", "Puoi terminare la sessione o revocare il consenso in qualsiasi momento.")
         ))
 
-        audio = CheckBox(this).apply { text = "Consenti verifiche audio (microfono)"; isChecked = CallConsentStore.audio(this@CallConsentActivity) }
+        audio = CheckBox(this).apply { text = "Consenti microfono: chiamate audio e ascolto ambientale"; isChecked = CallConsentStore.audio(this@CallConsentActivity) }
         video = CheckBox(this).apply { text = "Consenti verifiche video (camera)"; isChecked = CallConsentStore.video(this@CallConsentActivity) }
         status = TextView(this).apply { textSize = 12f; setTextColor(Color.parseColor(UiKit.TEXT_DIM)); gravity = Gravity.CENTER }
 
