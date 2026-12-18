@@ -226,7 +226,7 @@ class DeviceStatusActivity : BaseNavActivity() {
                 box.addView(UiKit.row(this, "Motivo", c.optString("reason", "Verifica")))
                 box.addView(UiKit.row(this, "Da", c.optString("requested_by_name", "Genitore")))
                 box.addView(UiKit.row(this, "Durata max", "${c.optInt("max_seconds", 300) / 60} min"))
-                if (auto) box.addView(UiKit.row(this, "Consenso", if (c.optString("type") == "ambient") "Accettazione esplicita richiesta" else "Già dato una volta: apri la sessione per interromperla"))
+                if (auto) box.addView(UiKit.row(this, "Consenso", if (c.optString("type") == "ambient") "Accettata esplicitamente · sessione visibile" else "Già dato una volta: apri la sessione per interromperla"))
                 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 row.addView(halfButton(if (auto) "APRI SESSIONE" else "ACCETTA", "#1565C0") { openCall(c) })
                 if (!auto) row.addView(halfButton("RIFIUTA", "#C62828") { respond(c.optInt("id"), "reject") })
