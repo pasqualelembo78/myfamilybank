@@ -19,7 +19,7 @@ object CallConsentStore {
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun isSetupDone(c: Context): Boolean = prefs(c).getBoolean(KEY_SETUP_DONE, false)
+    fun isSetupDone(c: Context): Boolean = prefs(c).getBoolean(KEY_SETUP_DONE, false) && prefs(c).contains(KEY_AMBIENT)
 
     fun markGranted(c: Context, audio: Boolean, ambient: Boolean, video: Boolean) {
         prefs(c).edit()
