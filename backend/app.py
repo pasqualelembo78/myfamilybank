@@ -947,8 +947,8 @@ def register(payload: RegisterIn, db: Session = Depends(get_db)):
 
     child_id = None
     if payload.child_name:
-        username = (payload.child_username or payload.child_name.strip().lower().replace(" ", "."))
-        if db.execute(select(User).where(User.username == username)).scalar_one_or_none():
+        username = (payload.child_username or payload.child_name.strip().lower().replace(" ", ".")).strip().lower()
+        if db.execute(select(User).where(func.lower(User.username) == username)).scalar_one_or_none():
             raise HTTPException(409, "Username figlio già usato")
         cu = User(
             family_id=family.id, role="child", name=payload.child_name.strip(),

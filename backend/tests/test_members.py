@@ -12,6 +12,11 @@ def test_update_member_changes_name_username_pin_avatar(client):
         json={"username": "occupato"},
     )
     assert taken.status_code == 409, taken.text
+    taken_case = client.patch(
+        f"/family/members/{child_id}", headers=auth(admin_token),
+        json={"username": "OCCUPATO"},
+    )
+    assert taken_case.status_code == 409, taken_case.text
 
     r = client.patch(
         f"/family/members/{child_id}", headers=auth(admin_token),
