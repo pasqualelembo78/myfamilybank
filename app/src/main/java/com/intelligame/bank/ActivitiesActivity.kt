@@ -30,7 +30,10 @@ class ActivitiesActivity : BaseNavActivity() {
         list.addView(UiKit.title(this, if (admin) "Attività" else "Attività disponibili", "🧹"))
         list.addView(UiKit.subtitle(this, if (admin) "Crea, assegna e gestisci le attività" else "Completa un'attività e invia la richiesta"))
         list.addView(status)
-        if (admin) list.addView(UiKit.button(this, "➕ Nuova attività", "#00897B") { showCreate() })
+        if (admin) {
+            list.addView(UiKit.button(this, "⭐ Crea attività giornaliere standard", "#FFD700") { showDailyPack() })
+            list.addView(UiKit.button(this, "➕ Nuova attività", "#00897B") { showCreate() })
+        }
         setContentView(UiKit.scroll(this, list))
         load()
     }
@@ -65,11 +68,36 @@ class ActivitiesActivity : BaseNavActivity() {
         }
     }
 
+    private fun showDailyPack() {
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
+        layout.addView(TextView(this).apply {
+            text = "Verranno create (se non esistono già):\n• Rifare il letto — 10 MVC\n• Riordinare la camera — 20 MVC\n• Igiene personale mattina e sera — 10 MVC\n• Svolgere tutti i compiti — 40 MVC\n• Preparare lo zaino — 10 MVC\n• Apparecchiare o sparecchiare — 10 MVC\n• Riordinare dopo aver utilizzato qualcosa — 10 MVC"
+            textSize = 13f; setPadding(0, 0, 0, dp(8))
+        })
+        val checks = mutableListOf<CheckBox>()
+        if (members.isNotEmpty()) {
+            layout.addView(TextView(this).apply { text = "Assegna a:"; setPadding(0, dp(4), 0, dp(4)) })
+            for (m in members) {
+                val cb = CheckBox(this).apply { text = m.optString("name"); tag = m.optInt("id"); isChecked = true }
+                checks.add(cb); layout.addView(cb)
+            }
+        }
+        android.app.AlertDialog.Builder(this).setTitle("Attività giornaliere standard").setView(layout)
+            .setPositiveButton("Crea") { _, _ ->
+                val ids = org.json.JSONArray(); checks.filter { it.isChecked }.forEach { ids.put(it.tag as Int) }
+                val p = JSONObject().put("child_ids", ids)
+                doAsync({ ApiClient.postJson(this, "/admin/activities/daily-pack", p) }) { r ->
+                    toast(r.json().optString("message").ifBlank { if (r.ok) "Attività create" else r.message() })
+                    if (r.ok) load()
+                }
+            }.setNegativeButton("Annulla", null).show()
+    }
+
     private fun showCreate() {
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
         val name = EditText(this).apply { hint = "Nome attività (es. Rifare il letto)" }
         val desc = EditText(this).apply { hint = "Descrizione" }
-        val reward = EditText(this).apply { hint = "Compenso MVC (es. 1.00)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL }
+        val reward = EditText(this).apply { hint = "Compenso MVC (es. 10)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER }
         val freq = EditText(this).apply { hint = "Frequenza (giornaliera/settimanale/una_tantum)"; setText("giornaliera") }
         val verification = Spinner(this)
         verification.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, verificationLabels).apply {
@@ -88,11 +116,11 @@ class ActivitiesActivity : BaseNavActivity() {
         }
         android.app.AlertDialog.Builder(this).setTitle("Nuova attività").setView(layout)
             .setPositiveButton("Crea") { _, _ ->
-                val eur = reward.text.toString().replace(",", ".").toDoubleOrNull()
-                if (name.text.isBlank() || eur == null || eur <= 0) { toast("Nome e compenso validi obbligatori"); return@setPositiveButton }
+                val mvc = reward.text.toString().toIntOrNull()
+                if (name.text.isBlank() || mvc == null || mvc <= 0) { toast("Nome e compenso validi obbligatori"); return@setPositiveButton }
                 val ids = org.json.JSONArray(); checks.filter { it.isChecked }.forEach { ids.put(it.tag as Int) }
                 val p = JSONObject().put("name", name.text.toString().trim()).put("description", desc.text.toString().trim())
-                    .put("reward_eur", eur).put("frequency", freq.text.toString().trim().ifBlank { "giornaliera" })
+                    .put("reward_mvc", mvc).put("frequency", freq.text.toString().trim().ifBlank { "giornaliera" })
                     .put("verification", verificationValues.getOrElse(verification.selectedItemPosition) { 1 }).put("child_ids", ids)
                 doAsync({ ApiClient.postJson(this, "/admin/activities", p) }) { r ->
                     toast(if (r.ok) "Attività creata" else r.message()); if (r.ok) load()

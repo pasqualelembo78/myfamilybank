@@ -814,10 +814,15 @@ class TransactionIn(BaseModel):
 class ActivityIn(BaseModel):
     name: str
     description: str = ""
-    reward_eur: float
+    reward_eur: float | None = None
+    reward_mvc: int | None = None
     frequency: str = "giornaliera"
     due_date: str | None = None
     verification: str = "foto_facoltativa"  # nessuna|foto_facoltativa|foto_obbligatoria|videochiamata|manuale
+    child_ids: list[int] = []
+
+
+class DailyActivitiesIn(BaseModel):
     child_ids: list[int] = []
 
 
@@ -1302,8 +1307,8 @@ def activities(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)
 
 @app.post("/admin/activities", status_code=201)
 def create_activity(payload: ActivityIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
-    reward = cents(payload.reward_eur)
-    if reward <= 0:
+    reward = payload.reward_mvc if payload.reward_mvc is not None else cents(payload.reward_eur or 0)
+    if not reward or reward <= 0:
         raise HTTPException(400, "Compenso non valido")
     ver = payload.verification if payload.verification in ("nessuna","foto_facoltativa","foto_obbligatoria","videochiamata","manuale") else "foto_facoltativa"
     a = Activity(
@@ -1319,6 +1324,50 @@ def create_activity(payload: ActivityIn, db: Session = Depends(get_db), auth: Au
     audit(db, auth, "admin.activity.create", a.name)
     db.commit()
     return {"id": a.id, "name": a.name, "reward_cents": a.reward_cents}
+
+
+DAILY_ACTIVITY_TEMPLATES = [
+    ("Rifare il letto", "Rifare il letto ogni mattina", 10),
+    ("Riordinare la camera", "Riordinare la camera e sistemare gli oggetti", 20),
+    ("Igiene personale mattina e sera", "Igiene personale mattina e sera", 10),
+    ("Svolgere tutti i compiti", "Svolgere tutti i compiti scolastici", 40),
+    ("Preparare lo zaino", "Preparare lo zaino per la scuola", 10),
+    ("Apparecchiare o sparecchiare", "Apparecchiare o sparecchiare la tavola", 10),
+    ("Riordinare dopo aver utilizzato qualcosa", "Riordinare dopo aver utilizzato qualcosa", 10),
+]
+
+
+@app.post("/admin/activities/daily-pack", status_code=201)
+def create_daily_pack(payload: DailyActivitiesIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    """Crea il pacchetto di attività giornaliere standard (solo se non già presenti)."""
+    created = []
+    existing = []
+    names = [x[0] for x in DAILY_ACTIVITY_TEMPLATES]
+    rows = db.execute(
+        select(Activity).where(Activity.family_id == auth.family_id, Activity.name.in_(names))
+    ).scalars().all()
+    already = {a.name for a in rows}
+
+    for name, desc, reward in DAILY_ACTIVITY_TEMPLATES:
+        if name in already:
+            existing.append(name)
+            continue
+        a = Activity(
+            family_id=auth.family_id, name=name, description=desc,
+            reward_cents=reward, frequency="giornaliera",
+            verification="manuale", created_by=auth.user_id,
+        )
+        db.add(a)
+        db.flush()
+        for cid in payload.child_ids:
+            child_in_family(db, auth.family_id, cid)
+            db.add(ActivityAssignment(family_id=auth.family_id, activity_id=a.id, child_id=cid))
+        created.append({"id": a.id, "name": name, "reward_mvc": reward})
+        audit(db, auth, "admin.activity.create_daily", name, {"reward_mvc": reward})
+
+    db.commit()
+    return {"ok": True, "created": created, "existing": existing,
+            "message": f"Create {len(created)} attività, {len(existing)} già presenti"}
 
 
 def _save_upload(photo: UploadFile | None, max_bytes: int = 5 * 1024 * 1024) -> str | None:
