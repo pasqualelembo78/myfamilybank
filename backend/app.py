@@ -1149,7 +1149,14 @@ def create_member(payload: MemberIn, db: Session = Depends(get_db), auth: Auth =
     db.add(child)
     db.flush()
     db.add(Wallet(family_id=auth.family_id, child_id=child.id))
-    audit(db, auth, "family.member.create", child.name)
+    # Un figlio appena aggiunto vede subito tutte le attività attive della famiglia.
+    # L'admin può poi rimuovere quelle non adatte con "Modifica" nella sezione Attività.
+    activities = db.execute(
+        select(Activity).where(Activity.family_id == auth.family_id, Activity.active == True)
+    ).scalars().all()
+    for a in activities:
+        db.add(ActivityAssignment(family_id=auth.family_id, activity_id=a.id, child_id=child.id))
+    audit(db, auth, "family.member.create", child.name, {"activities_assigned": len(activities)})
     db.commit()
     return serialize_child(db, child)
 

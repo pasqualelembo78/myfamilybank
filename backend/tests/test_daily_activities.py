@@ -31,23 +31,43 @@ def test_daily_pack_creates_expected_mvc_activities(client):
     assert len(again.json()["existing"]) == 7
 
 
-def test_daily_pack_assigns_later_child(client):
+def test_daily_pack_restores_removed_assignments(client):
     admin, _, child_id = register_family(client, "admin-daily-later@test.local")
     first = client.post("/admin/activities/daily-pack", headers=auth(admin), json={"child_ids": [child_id]})
     assert first.status_code == 201, first.text
 
-    # Nuovo figlio creato dopo il pacchetto
-    r = client.post("/family/members", headers=auth(admin), json={
-        "name": "Secondo", "username": "secondo", "pin": "1234",
-    })
-    assert r.status_code == 201, r.text
-    child2 = r.json()["id"]
+    # L'admin rimuove l'assegnazione di un'attività con "Modifica"
+    acts = client.get("/activities", headers=auth(admin)).json()
+    aid = acts[0]["id"]
+    r = client.patch(f"/admin/activities/{aid}", headers=auth(admin), json={"child_ids": []})
+    assert r.status_code == 200, r.text
 
-    again = client.post("/admin/activities/daily-pack", headers=auth(admin), json={"child_ids": [child_id, child2]})
+    # Il pacchetto ripristina solo l'assegnazione mancante
+    again = client.post("/admin/activities/daily-pack", headers=auth(admin), json={"child_ids": [child_id]})
     assert again.status_code == 201, again.text
     assert again.json()["created"] == []
-    assert len(again.json()["newly_assigned"]) == 7
+    assert [x["activity"] for x in again.json()["newly_assigned"]] == [acts[0]["name"]]
 
     for a in client.get("/activities", headers=auth(admin)).json():
         assert child_id in a["child_ids"]
-        assert child2 in a["child_ids"]
+
+
+def test_new_child_inherits_activities_immediately(client):
+    admin, _, child_id = register_family(client, "admin-new-child@test.local")
+    r = client.post("/admin/activities/daily-pack", headers=auth(admin), json={"child_ids": [child_id]})
+    assert r.status_code == 201, r.text
+
+    # Il nuovo figlio non deve dover cliccare nulla per vedere le attività
+    r = client.post("/family/members", headers=auth(admin), json={
+        "name": "Nuovo", "username": "nuovofiglio", "pin": "1234",
+    })
+    assert r.status_code == 201, r.text
+    new_child = r.json()["id"]
+
+    login = client.post("/auth/login", json={"identifier": "nuovofiglio", "secret": "1234"})
+    assert login.status_code == 200, login.text
+    token = login.json()["token"]
+
+    acts = client.get("/activities", headers=auth(token)).json()
+    assert len(acts) == 7
+    assert all(new_child in a["child_ids"] for a in acts)
