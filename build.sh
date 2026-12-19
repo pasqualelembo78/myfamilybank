@@ -189,11 +189,31 @@ EOF
     echo ">> Firebase config presenti: user + admin google-services.json"
 }
 
+clean_old_apks() {
+    local PUB_DIR="/var/www/huntix.it/bank"
+    local targets=(
+        "$ROOT_DIR/dist/MyFamilyBank-user-release.apk"
+        "$ROOT_DIR/dist/MyFamilyBank-admin-release.apk"
+        "$ROOT_DIR/app/build/outputs/apk/user/release/app-user-release.apk"
+        "$ROOT_DIR/app/build/outputs/apk/admin/release/app-admin-release.apk"
+        "$PUB_DIR/user.apk"
+        "$PUB_DIR/admin.apk"
+    )
+    echo ">> Pulizia APK precedenti (dist, build release, /var)..."
+    for f in "${targets[@]}"; do
+        if [ -f "$f" ]; then
+            rm -f "$f"
+            echo "   - rimosso: $f"
+        fi
+    done
+}
+
 build_apks() {
     local USER_SRC="$ROOT_DIR/app/build/outputs/apk/user/release/app-user-release.apk"
     local ADMIN_SRC="$ROOT_DIR/app/build/outputs/apk/admin/release/app-admin-release.apk"
 
     ensure_firebase_configs
+    clean_old_apks
     prepare_keystore
     chmod +x "$ROOT_DIR/gradlew"
 
