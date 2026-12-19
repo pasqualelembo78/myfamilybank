@@ -122,7 +122,7 @@ def test_call_reject_cancel_and_temporary_turn_credentials(client):
     cfg = client.get("/calls/config", headers=auth(child_token)).json()
     assert cfg["consent_required"] is True
     assert cfg["recording"] is False
-    assert cfg["supported"] == ["audio", "video"]
+    assert cfg["supported"] == ["audio", "video", "ambient"]
     turn = next(x for x in cfg["iceServers"] if "turn:" in x["urls"][0] or "turns:" in x["urls"][0])
     user, credential = turn["username"], turn["credential"]
     expiry, uid = user.split(":", 1)

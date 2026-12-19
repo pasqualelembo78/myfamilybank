@@ -164,7 +164,7 @@ build_apks() {
     chmod +x "$ROOT_DIR/gradlew"
 
     echo ">> Build APK release (user + admin)..."
-    ( cd "$ROOT_DIR" && ./gradlew assembleUserRelease assembleAdminRelease --no-daemon )
+    ( cd "$ROOT_DIR" && FCM_ENABLED="${FCM_ENABLED:-true}" ./gradlew assembleUserRelease assembleAdminRelease --no-daemon )
 
     [ -f "$USER_SRC" ]  || { echo "!! APK user non generato" >&2; exit 1; }
     [ -f "$ADMIN_SRC" ] || { echo "!! APK admin non generato" >&2; exit 1; }
