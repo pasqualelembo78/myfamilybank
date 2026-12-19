@@ -127,6 +127,10 @@ class ParentalControlActivity : BaseNavActivity() {
         })
         root.addView(UiKit.card(this, locationBox!!))
         root.addView(UiKit.button(this, "Aggiorna posizione", "#455A64") { loadLocations() })
+        root.addView(UiKit.button(this, "📱 Digital Wellbeing (dashboard genitore)", "#6A1B9A") {
+            startActivity(Intent(this, DigitalWellbeingActivity::class.java))
+        })
+
         root.addView(UiKit.section(this, "Uso app (dichiarato dal dispositivo)"))
         root.addView(UiKit.card(this, usageBox!!))
 

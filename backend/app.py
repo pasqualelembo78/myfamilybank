@@ -2461,7 +2461,14 @@ def post_usage(payload: UsageIn, db: Session = Depends(get_db), auth: Auth = Dep
         db.add(row)
     else:
         row.minutes = max(0,int(payload.minutes)); row.updated_at = datetime.utcnow()
-    db.commit(); return {"ok": True}
+    db.commit()
+    # Valuta al momento del report: registra superamenti dei limiti e avvisa genitori/figlio.
+    try:
+        _evaluate_child_day(db, child.id, payload.day[:10])
+    except Exception:
+        pass
+    db.commit()
+    return {"ok": True}
 
 
 @app.get("/admin/usage/{child_id}")
@@ -2897,3 +2904,901 @@ def delete_goal(goal_id: int, db: Session = Depends(get_db), auth: Auth = Depend
 @app.exception_handler(IntegrityError)
 def integrity_handler(request: Request, exc: IntegrityError):
     return JSONResponse(status_code=409, content={"detail": "Operazione duplicata o non valida"})
+# ═════════════════════════════════ Digital Wellbeing (Gestione del Tempo Digitale) ═════════════════════════════════
+
+from datetime import timezone
+
+
+class AppUsageLimit(Base):
+    __tablename__ = "app_usage_limits"
+    __table_args__ = (UniqueConstraint("family_id", "child_id", "package_name", name="uq_app_usage_limit"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    package_name = Column(String(200), nullable=False)
+    limit_minutes = Column(Integer, default=0, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class TimeBlock(Base):
+    __tablename__ = "time_blocks"
+    __table_args__ = (UniqueConstraint("family_id", "child_id", "start_minute", "end_minute", name="uq_time_block"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    start_minute = Column(Integer, nullable=False)
+    end_minute = Column(Integer, nullable=False)
+    mode = Column(String(16), default="free", nullable=False)  # study|night|free
+    label = Column(String(120), default="", nullable=False)
+    active = Column(Boolean, default=True, nullable=False)
+    notified_start = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class BlockException(Base):
+    __tablename__ = "block_exceptions"
+    __table_args__ = (UniqueConstraint("block_id", "package_name", name="uq_block_exception"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    block_id = Column(Integer, ForeignKey("time_blocks.id", ondelete="CASCADE"), nullable=False, index=True)
+    package_name = Column(String(200), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class RemoteBlock(Base):
+    __tablename__ = "remote_blocks"
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    package_name = Column(String(200), nullable=True)  # None = blocco generale del dispositivo
+    action = Column(String(16), default="block", nullable=False)  # block|unblock
+    device_token = Column(String(200), nullable=True)
+    start = Column(DateTime, nullable=True)
+    end = Column(DateTime, nullable=True)
+    note = Column(String(300), default="", nullable=False)
+    active = Column(Boolean, default=True, nullable=False)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class DeviceBlock(Base):
+    __tablename__ = "device_blocks"
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    start = Column(DateTime, nullable=True)
+    end = Column(DateTime, nullable=True)
+    note = Column(String(300), default="", nullable=False)
+    active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class DeviceBlockException(Base):
+    __tablename__ = "device_block_exceptions"
+    __table_args__ = (UniqueConstraint("device_block_id", "package_name", name="uq_device_block_exception"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    device_block_id = Column(Integer, ForeignKey("device_blocks.id", ondelete="CASCADE"), nullable=False, index=True)
+    package_name = Column(String(200), nullable=False)
+    kind = Column(String(16), default="essential", nullable=False)  # essential|emergency
+
+
+class UsageBreach(Base):
+    __tablename__ = "usage_breaches"
+    __table_args__ = (
+        UniqueConstraint("child_id", "day", "kind", "package_name", name="uq_usage_breach"),
+    )
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    day = Column(String(10), nullable=False)
+    kind = Column(String(16), nullable=False)  # total|app
+    package_name = Column(String(200), nullable=True)
+    minutes = Column(Integer, default=0, nullable=False)
+    limit_minutes = Column(Integer, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class UsageWarning(Base):
+    __tablename__ = "usage_warnings"
+    __table_args__ = (
+        UniqueConstraint("child_id", "day", "scope", "package_name", name="uq_usage_warning"),
+    )
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    day = Column(String(10), nullable=False)
+    scope = Column(String(16), nullable=False)  # total|app
+    package_name = Column(String(200), nullable=True)
+    used = Column(Integer, nullable=False)
+    limit = Column(Integer, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class InstalledApp(Base):
+    __tablename__ = "installed_apps"
+    __table_args__ = (UniqueConstraint("family_id", "child_id", "package_name", name="uq_installed_app"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    package_name = Column(String(200), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+# ───────────────────────── DTO ─────────────────────────
+
+class AppUsageLimitIn(BaseModel):
+    child_id: int
+    package_name: str
+    limit_minutes: int = 0
+
+
+class TimeBlockIn(BaseModel):
+    child_id: int
+    start_minute: int
+    end_minute: int
+    mode: str = "free"
+    label: str = ""
+    active: bool = True
+
+
+class BlockExceptionIn(BaseModel):
+    child_id: int
+    package_name: str
+
+
+class RemoteBlockIn(BaseModel):
+    child_id: int
+    action: str = "block"
+    package_name: str | None = None
+    device_token: str | None = None
+    start: str | None = None
+    end: str | None = None
+    note: str = ""
+
+
+class DeviceBlockIn(BaseModel):
+    child_id: int
+    start: str | None = None
+    end: str | None = None
+    note: str = ""
+
+
+class DeviceBlockExceptionIn(BaseModel):
+    child_id: int
+    package_name: str
+    kind: str = "essential"
+
+
+class InstalledIn(BaseModel):
+    child_id: int
+    packages: list[str] = []
+
+
+WB_MODES = ("study", "night", "free")
+
+
+# ───────────────────────── Helper ─────────────────────────
+
+def _hhmm_to_minute(value):
+    if not value:
+        return None
+    try:
+        parts = str(value).split(":")
+        if len(parts) != 2:
+            return None
+        h, m = int(parts[0]), int(parts[1])
+        if not (0 <= h <= 23 and 0 <= m <= 59):
+            return None
+        return h * 60 + m
+    except (ValueError, TypeError):
+        return None
+
+
+def _minute_to_hhmm(minute: int) -> str:
+    return "%02d:%02d" % ((minute // 60) % 24, minute % 60)
+
+
+def _parse_dt(value):
+    if not value:
+        return None
+    try:
+        v = str(value).strip()
+        if v.endswith("Z"):
+            v = v[:-1] + "+00:00"
+        d = datetime.fromisoformat(v)
+        if d.tzinfo is not None:
+            d = d.astimezone(timezone.utc).replace(tzinfo=None)
+        return d
+    except Exception:
+        return None
+
+
+def _day_of(dt: datetime) -> str:
+    return dt.strftime("%Y-%m-%d")
+
+
+def _day_add(day_key: str, delta: int) -> str:
+    d = datetime.strptime(day_key, "%Y-%m-%d") + timedelta(days=delta)
+    return d.strftime("%Y-%m-%d")
+
+
+def _day_start(day_key: str) -> datetime:
+    return datetime.strptime(day_key, "%Y-%m-%d")
+
+
+def _usage_day_state(db: Session, child_id: int, day: str) -> dict:
+    rows = db.execute(
+        select(UsageStat).where(UsageStat.child_id == child_id, UsageStat.day == day)
+    ).scalars().all()
+    total = int(sum(int(r.minutes or 0) for r in rows))
+    per: dict[str, int] = {}
+    for r in rows:
+        per[r.package_name] = per.get(r.package_name, 0) + int(r.minutes or 0)
+    rule = db.execute(select(DeviceRule).where(DeviceRule.child_id == child_id)).scalar_one_or_none()
+    total_limit = int((rule.daily_limit_minutes if rule else 0) or 0)
+    limits: dict[str, int] = {}
+    for r in db.execute(select(AppUsageLimit).where(AppUsageLimit.child_id == child_id)).scalars().all():
+        limits[r.package_name] = int(r.limit_minutes or 0)
+    breaches: list[dict] = []
+    blocked_apps: set[str] = set()
+    warnings: list[dict] = []
+    if total_limit > 0 and total > total_limit:
+        breaches.append({"kind": "total", "package_name": None, "minutes": total, "limit_minutes": total_limit})
+    if total_limit > 0:
+        warn_total = (total_limit * 4 + 4) // 5
+        if total < total_limit and total >= warn_total:
+            warnings.append({"scope": "total", "used": total, "limit": total_limit, "remaining": total_limit - total})
+    for pkg in sorted(per):
+        m = int(per[pkg])
+        lim = int(limits.get(pkg, 0) or 0)
+        if lim > 0 and m > lim:
+            breaches.append({"kind": "app", "package_name": pkg, "minutes": m, "limit_minutes": lim})
+            blocked_apps.add(pkg)
+        elif lim > 0 and m < lim and m >= (lim * 4 + 4) // 5:
+            warnings.append({"scope": "app", "package_name": pkg, "used": m, "limit": lim, "remaining": lim - m})
+    return {
+        "day": day,
+        "total_minutes": total,
+        "apps": dict(sorted(per.items())),
+        "total_limit_minutes": total_limit,
+        "app_limits": limits,
+        "breaches": breaches,
+        "blocked_apps": sorted(blocked_apps),
+        "warnings": warnings,
+    }
+
+
+def _notify_family(db: Session, family_id: int, title: str, body: str, kind: str, sender_id: int | None = None):
+    users = db.execute(select(User).where(User.family_id == family_id)).scalars().all()
+    for u in users:
+        notify(db, u.id, title, body, family_id, kind=kind, sender_id=sender_id)
+
+
+def _record_usage_breach(db: Session, auth: Auth | None, child: Child, day: str, b: dict) -> bool:
+    existing = db.execute(
+        select(UsageBreach).where(
+            UsageBreach.child_id == child.id,
+            UsageBreach.day == day,
+            UsageBreach.kind == b["kind"],
+            UsageBreach.package_name == b["package_name"],
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        return False
+    db.add(UsageBreach(
+        family_id=child.family_id, child_id=child.id, day=day,
+        kind=b["kind"], package_name=b["package_name"],
+        minutes=int(b["minutes"]), limit_minutes=int(b["limit_minutes"]),
+    ))
+    if b["kind"] == "total":
+        title = "Limite totale superato"
+        body = f"Uso totale {b['minutes']} min nel giorno {day} (limite {b['limit_minutes']} min)"
+    else:
+        title = f"Limite superato: {b['package_name']}"
+        body = f"{b['package_name']}: {b['minutes']} min (limite {b['limit_minutes']} min) nel giorno {day}"
+    _notify_family(db, child.family_id, title, body, "usage_breach", auth.user_id if auth else None)
+    return True
+
+
+def _record_usage_warning(db: Session, auth: Auth | None, child: Child, day: str, w: dict) -> bool:
+    key = (child.id, day, w["scope"], w.get("package_name"))
+    existing = db.execute(
+        select(UsageWarning).where(
+            UsageWarning.child_id == child.id,
+            UsageWarning.day == day,
+            UsageWarning.scope == w["scope"],
+            UsageWarning.package_name == w.get("package_name"),
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        return False
+    db.add(UsageWarning(
+        family_id=child.family_id, child_id=child.id, day=day,
+        scope=w["scope"], package_name=w.get("package_name"),
+        used=int(w["used"]), limit=int(w["limit"]),
+    ))
+    if w["scope"] == "total":
+        title = "Avviso limite vicino"
+        body = f"Uso totale {w['used']} min (limite {w['limit']} min) nel giorno {day}"
+    else:
+        title = f"Avviso limite vicino: {w['package_name']}"
+        body = f"{w['package_name']}: {w['used']} min (limite {w['limit']} min) nel giorno {day}"
+    _notify_family(db, child.family_id, title, body, "usage_warning", auth.user_id if auth else None)
+    return True
+
+
+def _evaluate_child_day(db: Session, child_id: int, day: str) -> dict | None:
+    child = db.get(Child, child_id)
+    if child is None:
+        return None
+    state = _usage_day_state(db, child_id, day)
+    for b in state["breaches"]:
+        _record_usage_breach(db, None, child, day, b)
+    for w in state["warnings"]:
+        _record_usage_warning(db, None, child, day, w)
+    _check_time_block_starts(db, child, datetime.utcnow())
+    return state
+
+
+def _check_time_block_starts(db: Session, child: Child, now: datetime):
+    blocks = db.execute(
+        select(TimeBlock).where(TimeBlock.child_id == child.id, TimeBlock.active == True)
+    ).scalars().all()
+    for tb in blocks:
+        if tb.notified_start:
+            continue
+        start_dt = _day_start(_day_of(now)) + timedelta(minutes=int(tb.start_minute))
+        end_dt = _day_start(_day_of(now)) + timedelta(minutes=int(tb.end_minute))
+        if start_dt <= now < end_dt:
+            tb.notified_start = True
+            if child.user_id:
+                notify(db, child.user_id,
+                       f"Blocco attivo: {tb.mode}",
+                       f"Programma '{tb.mode}' attivo (fino a {_minute_to_hhmm(int(tb.end_minute))})",
+                       child.family_id, kind="wb_block")
+
+
+def _covers(moment: datetime, start, end) -> bool:
+    if start is not None and moment < start:
+        return False
+    if end is not None and moment > end:
+        return False
+    return True
+
+
+def _blocked_packages_now(db: Session, child_id: int, now: datetime) -> list[str]:
+    state = _usage_day_state(db, child_id, _day_of(now))
+    blocked: set[str] = set(state["blocked_apps"])
+    blanket = False
+    allowed: set[str] = set()
+
+    for rb in db.execute(select(RemoteBlock).where(RemoteBlock.child_id == child_id)).scalars().all():
+        if not rb.active or rb.action != "block":
+            continue
+        if _covers(now, _parse_dt(rb.start), _parse_dt(rb.end)):
+            if rb.package_name:
+                blocked.add(rb.package_name)
+            else:
+                blanket = True
+
+    for d in db.execute(select(DeviceBlock).where(DeviceBlock.child_id == child_id, DeviceBlock.active == True)).scalars().all():
+        if _covers(now, _parse_dt(d.start), _parse_dt(d.end)):
+            blanket = True
+            for ex in db.execute(select(DeviceBlockException).where(DeviceBlockException.device_block_id == d.id)).scalars().all():
+                allowed.add(ex.package_name)
+
+    for tb in db.execute(select(TimeBlock).where(TimeBlock.child_id == child_id, TimeBlock.active == True)).scalars().all():
+        start_dt = _day_start(_day_of(now)) + timedelta(minutes=int(tb.start_minute))
+        end_dt = _day_start(_day_of(now)) + timedelta(minutes=int(tb.end_minute))
+        if start_dt <= now < end_dt:
+            blanket = True
+            for ex in db.execute(select(BlockException).where(BlockException.block_id == tb.id)).scalars().all():
+                allowed.add(ex.package_name)
+
+    if blanket:
+        installed = {r.package_name for r in db.execute(
+            select(InstalledApp).where(InstalledApp.child_id == child_id)).scalars().all()}
+        installed.update(state["apps"].keys())
+        blocked = {p for p in (blocked | installed) if p not in allowed}
+    return sorted(blocked)
+
+
+def _app_days_used(db: Session, child_id: int, package_name: str) -> int:
+    rows = db.execute(
+        select(UsageStat.day).where(UsageStat.child_id == child_id, UsageStat.package_name == package_name)
+    ).scalars().all()
+    return len(set(rows))
+
+
+def _child_of(db: Session, auth: Auth, child_id: int, admin: bool) -> Child:
+    if admin:
+        return child_in_family(db, auth.family_id, child_id)
+    return require_own_child(db, auth, child_id)
+
+
+# ───────────────────────── Serializzatori ─────────────────────────
+
+def _wb_time_block_dict(db: Session, tb: TimeBlock) -> dict:
+    ex = [r.package_name for r in db.execute(
+        select(BlockException).where(BlockException.block_id == tb.id)).scalars().all()]
+    return {
+        "id": tb.id, "child_id": tb.child_id, "mode": tb.mode,
+        "label": tb.label, "start": _minute_to_hhmm(int(tb.start_minute)),
+        "end": _minute_to_hhmm(int(tb.end_minute)), "active": tb.active,
+        "exceptions": ex,
+    }
+
+
+def _wb_remote_block_dict(rb: RemoteBlock) -> dict:
+    return {
+        "id": rb.id, "child_id": rb.child_id, "package_name": rb.package_name,
+        "action": rb.action, "device_token": rb.device_token,
+        "start": rb.start.isoformat() + "Z" if rb.start else None,
+        "end": rb.end.isoformat() + "Z" if rb.end else None,
+        "note": rb.note, "active": rb.active,
+    }
+
+
+def _wb_device_block_dict(db: Session, d: DeviceBlock) -> dict:
+    ex = [r.package_name for r in db.execute(
+        select(DeviceBlockException).where(DeviceBlockException.device_block_id == d.id)).scalars().all()]
+    return {
+        "id": d.id, "child_id": d.child_id,
+        "start": d.start.isoformat() + "Z" if d.start else None,
+        "end": d.end.isoformat() + "Z" if d.end else None,
+        "note": d.note, "active": d.active, "exceptions": ex,
+    }
+
+
+def _wb_app_limit_dict(r: AppUsageLimit) -> dict:
+    return {"id": r.id, "child_id": r.child_id, "package_name": r.package_name,
+            "limit_minutes": int(r.limit_minutes or 0)}
+
+
+# ───────────────────────── Stato figlio (uso, blocchi, programmi) ─────────────────────────
+
+@app.get("/wb/state")
+def wb_state(child_id: int | None = None, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    ids = visible_child_ids(db, auth)
+    if not ids:
+        raise HTTPException(403, "Nessun figlio disponibile")
+    if child_id is None:
+        child_id = ids[0]
+    child = _child_of(db, auth, child_id, admin=auth.is_admin)
+    now = datetime.utcnow()
+    day = _day_of(now)
+    state = _usage_day_state(db, child.id, day)
+    rule = db.execute(select(DeviceRule).where(DeviceRule.child_id == child.id)).scalar_one_or_none()
+    apps = []
+    for pkg in sorted(state["apps"]):
+        m = int(state["apps"][pkg])
+        lim = int(state["app_limits"].get(pkg, 0) or 0)
+        apps.append({"package_name": pkg, "minutes": m, "limit_minutes": lim,
+                      "blocked": pkg in state["blocked_apps"],
+                      "days": _app_days_used(db, child.id, pkg)})
+    top_apps = list(apps[:5])
+    scheduled = []
+    for tb in db.execute(select(TimeBlock).where(TimeBlock.child_id == child.id, TimeBlock.active == True)).scalars().all():
+        start_dt = _day_start(_day_of(now)) + timedelta(minutes=int(tb.start_minute))
+        end_dt = _day_start(_day_of(now)) + timedelta(minutes=int(tb.end_minute))
+        if end_dt > now:
+            scheduled.append(_wb_time_block_dict(db, tb))
+    remote_blocks = [r for r in db.execute(
+        select(RemoteBlock).where(RemoteBlock.child_id == child.id)).scalars().all()]
+    device_blocks = [r for r in db.execute(
+        select(DeviceBlock).where(DeviceBlock.child_id == child.id, DeviceBlock.active == True)).scalars().all()]
+    return {
+        "child_id": child.id,
+        "day": day,
+        "total_minutes": state["total_minutes"],
+        "total_limit_minutes": state["total_limit_minutes"],
+        "total_limit_set": state["total_limit_minutes"] > 0,
+        "apps": apps,
+        "top_apps": top_apps,
+        "blocked_now": _blocked_packages_now(db, child.id, now),
+        "scheduled_blocks": scheduled,
+        "time_blocks": [_wb_time_block_dict(db, tb) for tb in db.execute(
+            select(TimeBlock).where(TimeBlock.child_id == child.id)).scalars().all()],
+        "remote_blocks": [_wb_remote_block_dict(rb) for rb in remote_blocks],
+        "device_blocks": [_wb_device_block_dict(db, d) for d in device_blocks],
+        "breaches": list(state["breaches"]),
+        "warnings": list(state["warnings"]),
+        "rules": {
+            "daily_limit_minutes": int((rule.daily_limit_minutes if rule else 0) or 0),
+            "bedtime_start": rule.bedtime_start if rule else None,
+            "bedtime_end": rule.bedtime_end if rule else None,
+            "notes": rule.notes if rule else "",
+        },
+    }
+
+
+@app.post("/wb/installed")
+def wb_installed(payload: InstalledIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    child = require_own_child(db, auth, payload.child_id)
+    added = 0
+    for p in payload.packages:
+        p = (p or "").strip()
+        if not p:
+            continue
+        db.flush()
+        exists = db.execute(select(InstalledApp).where(
+            InstalledApp.family_id == auth.family_id,
+            InstalledApp.child_id == child.id,
+            InstalledApp.package_name == p[:200]),
+        ).scalar_one_or_none()
+        if exists is None:
+            db.add(InstalledApp(family_id=auth.family_id, child_id=child.id, package_name=p[:200]))
+            added += 1
+    db.commit()
+    return {"ok": True, "added": added}
+
+
+# ───────────────────────── Endpoint: limiti per app ─────────────────────────
+
+@app.get("/admin/wb/app-limits")
+def list_app_limits(child_id: int | None = None, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    stmt = select(AppUsageLimit).where(AppUsageLimit.family_id == auth.family_id)
+    if child_id is not None:
+        child_in_family(db, auth.family_id, child_id)
+        stmt = stmt.where(AppUsageLimit.child_id == child_id)
+    rows = db.execute(stmt).scalars().all()
+    return [_wb_app_limit_dict(r) for r in rows]
+
+
+@app.post("/admin/wb/app-limits")
+def create_app_limit(payload: AppUsageLimitIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    child = child_in_family(db, auth.family_id, payload.child_id)
+    pkg = (payload.package_name or "").strip()
+    if not pkg:
+        raise HTTPException(400, "package_name obbligatorio")
+    lim = max(0, int(payload.limit_minutes))
+    existing = db.execute(select(AppUsageLimit).where(
+        AppUsageLimit.family_id == auth.family_id,
+        AppUsageLimit.child_id == child.id,
+        AppUsageLimit.package_name == pkg)).scalar_one_or_none()
+    if existing is None:
+        db.add(AppUsageLimit(family_id=child.family_id, child_id=child.id,
+                              package_name=pkg, limit_minutes=lim))
+    else:
+        existing.limit_minutes = lim
+        existing.updated_at = datetime.utcnow()
+    audit(db, auth, "wb.app_limit", f"{child.name}:{pkg}", {"limit_minutes": lim})
+    db.commit()
+    return {"ok": True}
+
+
+@app.patch("/admin/wb/app-limits/{limit_id}")
+def update_app_limit(limit_id: int, payload: AppUsageLimitIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    r = db.execute(select(AppUsageLimit).where(AppUsageLimit.id == limit_id)).scalar_one_or_none()
+    if r is None:
+        raise HTTPException(404, "Limite non trovato")
+    child = child_in_family(db, auth.family_id, r.child_id)
+    if payload.child_id is not None and payload.child_id != r.child_id:
+        raise HTTPException(400, "child_id non valido")
+    pkg = (payload.package_name or "").strip()
+    if not pkg:
+        raise HTTPException(400, "package_name obbligatorio")
+    r.package_name = pkg
+    r.limit_minutes = max(0, int(payload.limit_minutes))
+    r.updated_at = datetime.utcnow()
+    audit(db, auth, "wb.app_limit.update", f"{child.name}:{pkg}", {"limit_minutes": r.limit_minutes})
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/admin/wb/app-limits/{limit_id}")
+def delete_app_limit(limit_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    r = db.execute(select(AppUsageLimit).where(AppUsageLimit.id == limit_id)).scalar_one_or_none()
+    if r is None:
+        raise HTTPException(404, "Limite non trovato")
+    db.delete(r)
+    audit(db, auth, "wb.app_limit.delete", r.package_name)
+    db.commit()
+    return {"ok": True}
+
+
+# ───────────────────────── Endpoint: fasce orarie (programmi) ─────────────────────────
+
+def _validate_time_block_payload(payload: TimeBlockIn) -> None:
+    if payload.mode not in WB_MODES:
+        raise HTTPException(400, "mode deve essere study, night o free")
+    if not (0 <= int(payload.start_minute) < int(payload.end_minute) <= 1440):
+        raise HTTPException(400, "Intervallo non valido (start < end, end <= 24:00)")
+
+
+@app.post("/admin/wb/time-blocks")
+def create_time_block(payload: TimeBlockIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    child = child_in_family(db, auth.family_id, payload.child_id)
+    _validate_time_block_payload(payload)
+    db.add(TimeBlock(family_id=child.family_id, child_id=child.id,
+                     start_minute=int(payload.start_minute), end_minute=int(payload.end_minute),
+                     mode=payload.mode, label=(payload.label or "")[:120], active=bool(payload.active)))
+    audit(db, auth, "wb.time_block.create", f"{child.name}", {"mode": payload.mode,
+                  "start": _minute_to_hhmm(int(payload.start_minute)), "end": _minute_to_hhmm(int(payload.end_minute))})
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/admin/wb/time-blocks")
+def list_time_blocks(child_id: int | None = None, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    stmt = select(TimeBlock).where(TimeBlock.family_id == auth.family_id)
+    if child_id is not None:
+        child_in_family(db, auth.family_id, child_id)
+        stmt = stmt.where(TimeBlock.child_id == child_id)
+    rows = db.execute(stmt).scalars().all()
+    return [_wb_time_block_dict(db, tb) for tb in rows]
+
+
+@app.patch("/admin/wb/time-blocks/{block_id}")
+def update_time_block(block_id: int, payload: TimeBlockIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    tb = db.execute(select(TimeBlock).where(TimeBlock.id == block_id)).scalar_one_or_none()
+    if tb is None:
+        raise HTTPException(404, "Fascia non trovata")
+    _validate_time_block_payload(payload)
+    tb.start_minute = int(payload.start_minute)
+    tb.end_minute = int(payload.end_minute)
+    tb.mode = payload.mode
+    tb.label = (payload.label or "")[:120]
+    tb.active = bool(payload.active)
+    tb.updated_at = datetime.utcnow()
+    audit(db, auth, "wb.time_block.update", str(tb.id), {"mode": tb.mode})
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/admin/wb/time-blocks/{block_id}")
+def delete_time_block(block_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    tb = db.execute(select(TimeBlock).where(TimeBlock.id == block_id)).scalar_one_or_none()
+    if tb is None:
+        raise HTTPException(404, "Fascia non trovata")
+    db.delete(tb)
+    audit(db, auth, "wb.time_block.delete", str(block_id))
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/admin/wb/time-blocks/{block_id}/exceptions")
+def add_time_block_exception(block_id: int, payload: BlockExceptionIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    tb = db.execute(select(TimeBlock).where(TimeBlock.id == block_id)).scalar_one_or_none()
+    if tb is None:
+        raise HTTPException(404, "Fascia non trovata")
+    child_in_family(db, auth.family_id, tb.child_id)
+    if payload.child_id is not None and payload.child_id != tb.child_id:
+        raise HTTPException(400, "child_id non valido")
+    pkg = (payload.package_name or "").strip()
+    if not pkg:
+        raise HTTPException(400, "package_name obbligatorio")
+    exists = db.execute(select(BlockException).where(
+        BlockException.block_id == block_id, BlockException.package_name == pkg)).scalar_one_or_none()
+    if exists is None:
+        db.add(BlockException(family_id=tb.family_id, child_id=tb.child_id,
+                               block_id=block_id, package_name=pkg))
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/admin/wb/time-blocks/{block_id}/exceptions/{exception_id}")
+def delete_time_block_exception(block_id: int, exception_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    ex = db.execute(select(BlockException).where(BlockException.id == exception_id)).scalar_one_or_none()
+    if ex is None:
+        raise HTTPException(404, "Eccezione non trovata")
+    tb = db.execute(select(TimeBlock).where(TimeBlock.id == block_id)).scalar_one_or_none()
+    if tb is None or ex.block_id != block_id:
+        raise HTTPException(404, "Eccezione non trovata")
+    db.delete(ex)
+    db.commit()
+    return {"ok": True}
+
+
+# ───────────────────────── Endpoint: blocchi temporanei dispositivo ─────────────────────────
+
+@app.post("/admin/wb/device-blocks")
+def create_device_block(payload: DeviceBlockIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    child = child_in_family(db, auth.family_id, payload.child_id)
+    start = _parse_dt(payload.start)
+    end = _parse_dt(payload.end)
+    if start and end and start > end:
+        raise HTTPException(400, "start deve essere precedente a end")
+    db.add(DeviceBlock(family_id=child.family_id, child_id=child.id,
+                       start=start, end=end, note=(payload.note or "")[:300]))
+    audit(db, auth, "wb.device_block.create", child.name, {"start": payload.start, "end": payload.end})
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/admin/wb/device-blocks")
+def list_device_blocks(child_id: int | None = None, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    stmt = select(DeviceBlock).where(DeviceBlock.family_id == auth.family_id)
+    if child_id is not None:
+        child_in_family(db, auth.family_id, child_id)
+        stmt = stmt.where(DeviceBlock.child_id == child_id)
+    rows = db.execute(stmt).scalars().all()
+    return [_wb_device_block_dict(db, d) for d in rows]
+
+
+@app.patch("/admin/wb/device-blocks/{block_id}")
+def update_device_block(block_id: int, payload: DeviceBlockIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    d = db.execute(select(DeviceBlock).where(DeviceBlock.id == block_id)).scalar_one_or_none()
+    if d is None:
+        raise HTTPException(404, "Blocco dispositivo non trovato")
+    child_in_family(db, auth.family_id, d.child_id)
+    if payload.child_id is not None and payload.child_id != d.child_id:
+        raise HTTPException(400, "child_id non valido")
+    start = _parse_dt(payload.start) if payload.start is not None else None
+    end = _parse_dt(payload.end) if payload.end is not None else None
+    if start is None and end is None:
+        raise HTTPException(400, "Specificare almeno start o end")
+    if start and end and start > end:
+        raise HTTPException(400, "start deve essere precedente a end")
+    d.start = start
+    d.end = end
+    d.note = (payload.note or "")[:300]
+    d.updated_at = datetime.utcnow()
+    audit(db, auth, "wb.device_block.update", str(block_id))
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/admin/wb/device-blocks/{block_id}")
+def delete_device_block(block_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    d = db.execute(select(DeviceBlock).where(DeviceBlock.id == block_id)).scalar_one_or_none()
+    if d is None:
+        raise HTTPException(404, "Blocco dispositivo non trovato")
+    db.delete(d)
+    audit(db, auth, "wb.device_block.delete", str(block_id))
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/admin/wb/device-blocks/{block_id}/exceptions")
+def add_device_block_exception(block_id: int, payload: DeviceBlockExceptionIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    d = db.execute(select(DeviceBlock).where(DeviceBlock.id == block_id)).scalar_one_or_none()
+    if d is None:
+        raise HTTPException(404, "Blocco dispositivo non trovato")
+    child_in_family(db, auth.family_id, d.child_id)
+    if payload.child_id is not None and payload.child_id != d.child_id:
+        raise HTTPException(400, "child_id non valido")
+    pkg = (payload.package_name or "").strip()
+    kind = payload.kind if payload.kind in ("essential", "emergency") else "essential"
+    exists = db.execute(select(DeviceBlockException).where(
+        DeviceBlockException.device_block_id == block_id, DeviceBlockException.package_name == pkg)).scalar_one_or_none()
+    if exists is None:
+        db.add(DeviceBlockException(family_id=d.family_id, child_id=d.child_id,
+                                    device_block_id=block_id, package_name=pkg, kind=kind))
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/admin/wb/device-blocks/{block_id}/exceptions/{exception_id}")
+def delete_device_block_exception(block_id: int, exception_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    ex = db.execute(select(DeviceBlockException).where(DeviceBlockException.id == exception_id)).scalar_one_or_none()
+    if ex is None:
+        raise HTTPException(404, "Eccezione non trovata")
+    db.delete(ex)
+    db.commit()
+    return {"ok": True}
+
+
+# ───────────────────────── Endpoint: blocchi remoti per app ─────────────────────────
+
+@app.get("/admin/wb/remote-blocks")
+def list_remote_blocks(child_id: int | None = None, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    stmt = select(RemoteBlock).where(RemoteBlock.family_id == auth.family_id)
+    if child_id is not None:
+        child_in_family(db, auth.family_id, child_id)
+        stmt = stmt.where(RemoteBlock.child_id == child_id)
+    rows = db.execute(stmt).scalars().all()
+    return [_wb_remote_block_dict(rb) for rb in rows]
+
+
+@app.post("/admin/wb/remote-blocks")
+def create_remote_block(payload: RemoteBlockIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    child = child_in_family(db, auth.family_id, payload.child_id)
+    if payload.action not in ("block", "unblock"):
+        raise HTTPException(400, "action deve essere block o unblock")
+    pkg = (payload.package_name or "").strip()
+    if payload.action == "block" and not pkg:
+        raise HTTPException(400, "package_name obbligatorio per il blocco dell'app")
+    start = _parse_dt(payload.start)
+    end = _parse_dt(payload.end)
+    if start and end and start > end:
+        raise HTTPException(400, "start deve essere precedente a end")
+    db.add(RemoteBlock(
+        family_id=child.family_id, child_id=child.id,
+        package_name=pkg or None, action=payload.action,
+        device_token=(payload.device_token or "").strip()[:200] or None,
+        start=start, end=end, note=(payload.note or "")[:300],
+        created_by=auth.user_id))
+    audit(db, auth, "wb.remote_block.create", child.name,
+          {"package_name": pkg or "tutto", "action": payload.action})
+    db.commit()
+    return {"ok": True}
+
+
+@app.patch("/admin/wb/remote-blocks/{block_id}")
+def update_remote_block(block_id: int, payload: RemoteBlockIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    rb = db.execute(select(RemoteBlock).where(RemoteBlock.id == block_id)).scalar_one_or_none()
+    if rb is None:
+        raise HTTPException(404, "Blocco remoto non trovato")
+    if payload.action not in ("block", "unblock"):
+        raise HTTPException(400, "action deve essere block o unblock")
+    if payload.action == "block" and not (payload.package_name or "").strip():
+        raise HTTPException(400, "package_name obbligatorio per il blocco dell'app")
+    rb.action = payload.action
+    rb.package_name = (payload.package_name or "").strip()[:200] or None
+    rb.device_token = (payload.device_token or "").strip()[:200] or None
+    rb.start = _parse_dt(payload.start) if payload.start is not None else rb.start
+    rb.end = _parse_dt(payload.end) if payload.end is not None else rb.end
+    rb.note = (payload.note or "")[:300]
+    rb.active = payload.action == "block"
+    rb.updated_at = datetime.utcnow()
+    audit(db, auth, "wb.remote_block.update", str(block_id))
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/admin/wb/remote-blocks/{block_id}")
+def delete_remote_block(block_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    rb = db.execute(select(RemoteBlock).where(RemoteBlock.id == block_id)).scalar_one_or_none()
+    if rb is None:
+        raise HTTPException(404, "Blocco remoto non trovato")
+    db.delete(rb)
+    audit(db, auth, "wb.remote_block.delete", str(block_id))
+    db.commit()
+    return {"ok": True}
+
+
+# ───────────────────────── Dashboard genitore ─────────────────────────
+
+@app.get("/admin/wb/dashboard/{child_id}")
+def wb_dashboard(child_id: int, days: int = 7,
+                 db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    child = child_in_family(db, auth.family_id, child_id)
+    try:
+        days = max(1, min(int(days), 31))
+    except (TypeError, ValueError):
+        days = 7
+    today = _day_of(datetime.utcnow())
+    states = []
+    for i in range(days - 1, -1, -1):
+        day = _day_add(today, -i)
+        states.append(_usage_day_state(db, child.id, day))
+    daily = [{"day": s["day"], "total_minutes": s["total_minutes"],
+              "apps_count": len(s["apps"]), "breaches": len(s["breaches"])} for s in states]
+    agg: dict[str, int] = {}
+    for s in states:
+        for pkg, m in s["apps"].items():
+            agg[pkg] = agg.get(pkg, 0) + int(m)
+    limits_all: dict[str, int] = {}
+    for r in db.execute(select(AppUsageLimit).where(AppUsageLimit.child_id == child.id)).scalars().all():
+        limits_all[r.package_name] = int(r.limit_minutes or 0)
+    top_apps = []
+    for pkg in sorted(agg, key=lambda p: (-agg[p], p))[:5]:
+        top_apps.append({"package_name": pkg, "minutes": agg[pkg], "limit_minutes": limits_all.get(pkg, 0),
+                         "days": _app_days_used(db, child.id, pkg)})
+    breach_rows = db.execute(
+        select(UsageBreach).where(UsageBreach.child_id == child.id)
+    ).scalars().all()
+    breaches = [{"day": r.day, "kind": r.kind, "package_name": r.package_name,
+                  "minutes": int(r.minutes), "limit_minutes": int(r.limit_minutes)}
+                 for r in sorted(breach_rows, key=lambda r: (r.day, r.id))]
+    now = datetime.utcnow()
+    return {
+        "child_id": child.id,
+        "days": days,
+        "today_total_minutes": states[-1]["total_minutes"],
+        "today_limit_minutes": states[-1]["total_limit_minutes"],
+        "daily": daily,
+        "top_apps": top_apps,
+        "breaches": breaches,
+        "blocked_now": _blocked_packages_now(db, child.id, now),
+        "warnings": list(states[-1]["warnings"]),
+    }
+
+Base.metadata.create_all(engine)

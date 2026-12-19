@@ -23,6 +23,7 @@ class DeviceStatusActivity : BaseNavActivity() {
     private lateinit var status: TextView
     private var callsBox: LinearLayout? = null
     private var consentBox: LinearLayout? = null
+    private var usageBox: LinearLayout? = null
     private val handler = Handler(Looper.getMainLooper())
     private var polling = false
 
@@ -53,6 +54,16 @@ class DeviceStatusActivity : BaseNavActivity() {
         root.addView(UiKit.button(this, "Aggiorna stato dispositivo") { heartbeat() })
         root.addView(UiKit.button(this, "Condividi posizione adesso", "#2E7D32") { shareLocation() })
         root.addView(UiKit.button(this, "Invia uso app (dichiarazione manuale)", "#455A64") { sendUsage() })
+        root.addView(UiKit.button(this, "Avvia raccolta utilizzo (UsageStatsManager)", "#2E7D32") {
+            UsageCollectorService.start(this)
+        })
+        root.addView(UiKit.button(this, "Arresta raccolta utilizzo", "#455A64") {
+            UsageCollectorService.stop(this)
+        })
+
+        root.addView(UiKit.section(this, "Uso e controllo (Digital Wellbeing)"))
+        usageBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(UiKit.card(this, usageBox!!))
 
         root.addView(UiKit.section(this, "Regole familiari"))
         val rulesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -78,6 +89,7 @@ class DeviceStatusActivity : BaseNavActivity() {
         heartbeat()
         loadConsent()
         loadCalls()
+        loadWbState()
         startPolling()
     }
 
@@ -104,6 +116,38 @@ class DeviceStatusActivity : BaseNavActivity() {
     private fun heartbeat() {
         doAsync({ ApiClient.postForm(this, "/devices/heartbeat", mapOf("name" to android.os.Build.MODEL, "platform" to "android")) }) { r ->
             status.text = if (r.ok) "Dispositivo sincronizzato" else r.message()
+        }
+    }
+
+    private fun loadWbState() {
+        val box = usageBox ?: return
+        val cid = SessionManager.childId(this)
+        if (cid <= 0) return
+        doAsync({ ApiClient.get(this, "/wb/state?child_id=$cid") }) { r ->
+            box.removeAllViews()
+            if (!r.ok) { box.addView(UiKit.row(this, "Errore", r.message())); return@doAsync }
+            val o = r.json()
+            box.addView(UiKit.row(this, "Totale uso", "${o.optInt("total_minutes", 0)} min (limite ${o.optInt("total_limit_minutes", 0)} min)"))
+            val top = o.optJSONArray("top_apps")
+            if (top != null) for (i in 0 until top.length()) {
+                val t = top.getJSONObject(i)
+                box.addView(UiKit.row(this, t.optString("package_name", "-"), "${t.optInt("minutes", 0)} min"))
+            }
+            val blocked = o.optJSONArray("blocked_now")
+            if (blocked != null && blocked.length() > 0) {
+                val names = (0 until blocked.length()).map { blocked.getString(it) }
+                box.addView(UiKit.row(this, "App bloccate", names.joinToString(", ")))
+            }
+            val sched = o.optJSONArray("scheduled_blocks")
+            if (sched != null) for (i in 0 until sched.length()) {
+                val s = sched.getJSONObject(i)
+                box.addView(UiKit.row(this, "Programma", "${s.optString("mode", "")} ${s.optString("start", "")}-${s.optString("end", "")}"))
+            }
+            val br = o.optJSONArray("breaches")
+            if (br != null) for (i in 0 until br.length()) {
+                val x = br.getJSONObject(i)
+                box.addView(UiKit.row(this, "Superamento limite", "${x.optString("kind", "")} ${x.optString("package_name", "")}"))
+            }
         }
     }
 
