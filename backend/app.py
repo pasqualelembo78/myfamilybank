@@ -3802,3 +3802,807 @@ def wb_dashboard(child_id: int, days: int = 7,
     }
 
 Base.metadata.create_all(engine)
+# ═════════════════════════════════ Hub Commerciale / Monetizzazione ═════════════════════════════════
+
+class AdCampaign(Base):
+    __tablename__ = "ad_campaigns"
+    __table_args__ = (UniqueConstraint("family_id", "name", name="uq_ad_campaign"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(160), nullable=False)
+    description = Column(Text, default="", nullable=False)
+    status = Column(String(16), default="active", nullable=False)  # active|paused
+    start_date = Column(String(10), nullable=True)
+    end_date = Column(String(10), nullable=True)
+    image_url = Column(String(300), nullable=True)
+    link = Column(String(300), nullable=True)
+    commission_percent = Column(Integer, default=0, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class Sponsor(Base):
+    __tablename__ = "sponsors"
+    __table_args__ = (UniqueConstraint("family_id", "name", name="uq_sponsor"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(160), nullable=False)
+    contact = Column(String(200), nullable=True)
+    website = Column(String(300), nullable=True)
+    active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class CampaignSponsor(Base):
+    __tablename__ = "campaign_sponsors"
+    __table_args__ = (UniqueConstraint("campaign_id", "sponsor_id", name="uq_campaign_sponsor"),)
+    id = Column(Integer, primary_key=True)
+    campaign_id = Column(Integer, ForeignKey("ad_campaigns.id", ondelete="CASCADE"), nullable=False, index=True)
+    sponsor_id = Column(Integer, ForeignKey("sponsors.id", ondelete="CASCADE"), nullable=False, index=True)
+
+
+class ShopProduct(Base):
+    __tablename__ = "shop_products"
+    __table_args__ = (UniqueConstraint("family_id", "name", name="uq_shop_product"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(160), nullable=False)
+    description = Column(Text, default="", nullable=False)
+    image_url = Column(String(300), nullable=True)
+    category = Column(String(80), default="", nullable=False)
+    price_cents = Column(Integer, default=0, nullable=False)
+    affiliate_link = Column(String(300), nullable=True)
+    active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class Coupon(Base):
+    __tablename__ = "coupons"
+    __table_args__ = (UniqueConstraint("family_id", "code", name="uq_coupon"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    code = Column(String(80), nullable=False)
+    description = Column(String(300), default="", nullable=False)
+    discount_percent = Column(Integer, default=0, nullable=False)
+    valid_from = Column(String(10), nullable=True)
+    valid_to = Column(String(10), nullable=True)
+    active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class PartnerBusiness(Base):
+    __tablename__ = "partner_businesses"
+    __table_args__ = (UniqueConstraint("family_id", "name", name="uq_partner_business"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(160), nullable=False)
+    category = Column(String(80), default="", nullable=False)
+    link = Column(String(300), nullable=True)
+    active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class PremiumPlan(Base):
+    __tablename__ = "premium_plans"
+    __table_args__ = (UniqueConstraint("family_id", "name", name="uq_premium_plan"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    price_cents = Column(Integer, nullable=False)
+    interval = Column(String(16), default="monthly", nullable=False)  # monthly|annual
+    features = Column(Text, default="[]", nullable=False)
+    active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class PremiumFeature(Base):
+    __tablename__ = "premium_features"
+    __table_args__ = (UniqueConstraint("plan_id", "name", name="uq_premium_feature"),)
+    id = Column(Integer, primary_key=True)
+    plan_id = Column(Integer, ForeignKey("premium_plans.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+
+
+class Subscription(Base):
+    __tablename__ = "subscriptions"
+    __table_args__ = (UniqueConstraint("child_id", name="uq_subscription_child"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    plan_id = Column(Integer, ForeignKey("premium_plans.id", ondelete="SET NULL"), nullable=True)
+    status = Column(String(16), default="active", nullable=False)  # active|canceled
+    renews_at = Column(DateTime, nullable=True)
+    purchased_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    source = Column(String(64), default="billing", nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class GiftCard(Base):
+    __tablename__ = "gift_cards"
+    __table_args__ = (UniqueConstraint("family_id", "name", name="uq_gift_card"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(160), nullable=False)
+    provider = Column(String(200), nullable=True)
+    value_cents = Column(Integer, default=0, nullable=False)
+    active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AdPlacement(Base):
+    __tablename__ = "ad_placements"
+    __table_args__ = (UniqueConstraint("family_id", "position", name="uq_ad_placement_position"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    campaign_id = Column(Integer, ForeignKey("ad_campaigns.id", ondelete="SET NULL"), nullable=True)
+    position = Column(String(16), nullable=False)  # banner|interstitial|rewarded
+    rule = Column(Text, default="{}", nullable=False)
+    active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AdEvent(Base):
+    __tablename__ = "ad_events"
+    __table_args__ = (Index("ix_ad_event_day", "day"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    placement_id = Column(Integer, ForeignKey("ad_placements.id", ondelete="SET NULL"), nullable=True)
+    campaign_id = Column(Integer, ForeignKey("ad_campaigns.id", ondelete="SET NULL"), nullable=True)
+    day = Column(String(10), nullable=False)
+    type = Column(String(16), nullable=False)  # impression|click|conversion
+    package_name = Column(String(200), nullable=True)
+    value_cents = Column(Integer, default=0, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+# ───────────────────────── DTO ─────────────────────────
+
+class AdCampaignIn(BaseModel):
+    name: str
+    description: str = ""
+    status: str = "active"
+    start_date: str | None = None
+    end_date: str | None = None
+    image_url: str | None = None
+    link: str | None = None
+    commission_percent: int = 0
+
+
+class SponsorIn(BaseModel):
+    name: str
+    contact: str | None = None
+    website: str | None = None
+    active: bool = True
+
+
+class ShopProductIn(BaseModel):
+    name: str
+    description: str = ""
+    image_url: str | None = None
+    category: str = ""
+    price_cents: int = 0
+    affiliate_link: str | None = None
+    active: bool = True
+
+
+class CouponIn(BaseModel):
+    code: str
+    description: str = ""
+    discount_percent: int = 0
+    valid_from: str | None = None
+    valid_to: str | None = None
+    active: bool = True
+
+
+class PartnerBusinessIn(BaseModel):
+    name: str
+    category: str = ""
+    link: str | None = None
+    active: bool = True
+
+
+class PremiumPlanIn(BaseModel):
+    name: str
+    price_cents: int
+    interval: str = "monthly"
+    features: list[str] = []
+    active: bool = True
+
+
+class GiftCardIn(BaseModel):
+    name: str
+    provider: str | None = None
+    value_cents: int = 0
+    active: bool = True
+
+
+class AdPlacementIn(BaseModel):
+    campaign_id: int | None = None
+    position: str  # banner|interstitial|rewarded
+    rule: dict = {}
+    active: bool = True
+
+
+class AdEventIn(BaseModel):
+    placement_id: int
+    type: str  # impression|click|conversion
+    package_name: str | None = None
+    value_cents: int = 0
+
+
+class VerifySubscriptionIn(BaseModel):
+    child_id: int
+    product_id: int
+    purchase_token: str
+
+
+# ───────────────────────── Helper ─────────────────────────
+
+def _parse_features(text: str) -> list[str]:
+    try:
+        data = json.loads(text or "[]")
+        return [str(x) for x in data] if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _serialize_plan(p: PremiumPlan) -> dict:
+    return {"id": p.id, "name": p.name, "price_cents": int(p.price_cents),
+            "interval": p.interval, "active": p.active, "features": _parse_features(p.features)}
+
+
+def _add_child_feature(db: Session, plan_id: int, name: str):
+    exists = db.execute(select(PremiumFeature).where(
+        PremiumFeature.plan_id == plan_id, PremiumFeature.name == name)).scalar_one_or_none()
+    if exists is None:
+        db.add(PremiumFeature(plan_id=plan_id, name=name))
+        db.flush()
+        plan = db.execute(select(PremiumPlan).where(PremiumPlan.id == plan_id)).scalar_one()
+        feats = [r.name for r in db.execute(
+            select(PremiumFeature).where(PremiumFeature.plan_id == plan_id)).scalars().all()]
+        plan.features = json.dumps(feats)
+
+
+# ───────────────────────── Endpoint: campagne pubblicitarie ─────────────────────────
+
+@app.get("/admin/commercial/campaigns")
+def list_campaigns(db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    rows = db.execute(select(AdCampaign).where(AdCampaign.family_id == auth.family_id)).scalars().all()
+    return [{"id": c.id, "name": c.name, "description": c.description, "status": c.status,
+             "start_date": c.start_date, "end_date": c.end_date, "image_url": c.image_url,
+             "link": c.link, "commission_percent": int(c.commission_percent or 0)} for c in rows]
+
+
+@app.post("/admin/commercial/campaigns")
+def create_campaign(payload: AdCampaignIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    if payload.status not in ("active", "paused"):
+        raise HTTPException(400, "status deve essere active o paused")
+    c = AdCampaign(family_id=auth.family_id, name=payload.name[:160],
+                    description=(payload.description or "")[:1000],
+                    status=payload.status,
+                    start_date=payload.start_date, end_date=payload.end_date,
+                    image_url=payload.image_url, link=payload.link,
+                    commission_percent=max(0, min(int(payload.commission_percent or 0), 100)))
+    db.add(c)
+    audit(db, auth, "commercial.campaign.create", c.name, {"commission_percent": c.commission_percent})
+    db.commit()
+    return {"ok": True}
+
+
+@app.patch("/admin/commercial/campaigns/{campaign_id}")
+def update_campaign(campaign_id: int, payload: AdCampaignIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    c = db.execute(select(AdCampaign).where(AdCampaign.id == campaign_id)).scalar_one_or_none()
+    if c is None:
+        raise HTTPException(404, "Campagna non trovata")
+    if payload.status not in ("active", "paused"):
+        raise HTTPException(400, "status deve essere active o paused")
+    c.name = (payload.name or c.name)[:160]
+    c.description = (payload.description or "")[:1000]
+    c.status = payload.status
+    c.start_date = payload.start_date
+    c.end_date = payload.end_date
+    c.image_url = payload.image_url
+    c.link = payload.link
+    c.commission_percent = max(0, min(int(payload.commission_percent or 0), 100))
+    audit(db, auth, "commercial.campaign.update", c.name)
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/admin/commercial/campaigns/{campaign_id}")
+def delete_campaign(campaign_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    c = db.execute(select(AdCampaign).where(AdCampaign.id == campaign_id)).scalar_one_or_none()
+    if c is None:
+        raise HTTPException(404, "Campagna non trovata")
+    for cs in db.execute(select(CampaignSponsor).where(CampaignSponsor.campaign_id == campaign_id)).scalars().all():
+        db.delete(cs)
+    db.delete(c)
+    audit(db, auth, "commercial.campaign.delete", str(campaign_id))
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/admin/commercial/campaigns/{campaign_id}/sponsors")
+def add_campaign_sponsor(campaign_id: int, payload: dict, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    c = db.execute(select(AdCampaign).where(AdCampaign.id == campaign_id)).scalar_one_or_none()
+    if c is None:
+        raise HTTPException(404, "Campagna non trovata")
+    try:
+        sid = int((payload or {}).get("sponsor_id", 0))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "sponsor_id obbligatorio")
+    s = db.execute(select(Sponsor).where(Sponsor.id == sid)).scalar_one_or_none()
+    if s is None:
+        raise HTTPException(404, "Sponsor non trovato")
+    ex = db.execute(select(CampaignSponsor).where(
+        CampaignSponsor.campaign_id == campaign_id, CampaignSponsor.sponsor_id == sid)).scalar_one_or_none()
+    if ex is None:
+        db.add(CampaignSponsor(campaign_id=campaign_id, sponsor_id=sid))
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/admin/commercial/campaigns/{campaign_id}/sponsors/{sponsor_id}")
+def remove_campaign_sponsor(campaign_id: int, sponsor_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    db.execute(delete(CampaignSponsor).where(
+        CampaignSponsor.campaign_id == campaign_id,
+        CampaignSponsor.sponsor_id == sponsor_id))
+    db.commit()
+    return {"ok": True}
+
+# ───────────────────────── Endpoint: sponsor ─────────────────────────
+
+@app.get("/admin/commercial/sponsors")
+def list_sponsors(db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    rows = db.execute(select(Sponsor).where(Sponsor.family_id == auth.family_id)).scalars().all()
+    return [{"id": s.id, "name": s.name, "contact": s.contact, "website": s.website, "active": s.active} for s in rows]
+
+
+@app.post("/admin/commercial/sponsors")
+def create_sponsor(payload: SponsorIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    db.add(Sponsor(family_id=auth.family_id, name=payload.name[:160],
+                   contact=payload.contact, website=payload.website, active=payload.active))
+    db.commit()
+    return {"ok": True}
+
+
+@app.patch("/admin/commercial/sponsors/{sponsor_id}")
+def update_sponsor(sponsor_id: int, payload: SponsorIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    s = db.execute(select(Sponsor).where(Sponsor.id == sponsor_id)).scalar_one_or_none()
+    if s is None:
+        raise HTTPException(404, "Sponsor non trovato")
+    s.name = (payload.name or s.name)[:160]
+    s.contact = payload.contact
+    s.website = payload.website
+    s.active = payload.active
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/admin/commercial/sponsors/{sponsor_id}")
+def delete_sponsor(sponsor_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    s = db.execute(select(Sponsor).where(Sponsor.id == sponsor_id)).scalar_one_or_none()
+    if s is None:
+        raise HTTPException(404, "Sponsor non trovato")
+    db.execute(delete(CampaignSponsor).where(CampaignSponsor.sponsor_id == sponsor_id))
+    db.execute(delete(AdCampaign).where(
+        AdCampaign.id.in_(select(CampaignSponsor.campaign_id).where(CampaignSponsor.sponsor_id == sponsor_id))))
+    db.delete(s)
+    db.commit()
+    return {"ok": True}
+
+# ───────────────────────── Endpoint: shop, coupon, partner, gift card ─────────────────────────
+
+@app.get("/admin/commercial/products")
+def list_products(db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    rows = db.execute(select(ShopProduct).where(ShopProduct.family_id == auth.family_id)).scalars().all()
+    return [{"id": p.id, "name": p.name, "description": p.description, "image_url": p.image_url,
+             "category": p.category, "price_cents": int(p.price_cents or 0),
+             "affiliate_link": p.affiliate_link, "active": p.active} for p in rows]
+
+
+@app.post("/admin/commercial/products")
+def create_product(payload: ShopProductIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    db.add(ShopProduct(family_id=auth.family_id, name=payload.name[:160],
+                       description=(payload.description or "")[:1000], image_url=payload.image_url,
+                       category=payload.category[:80], price_cents=max(0, int(payload.price_cents or 0)),
+                       affiliate_link=payload.affiliate_link, active=payload.active))
+    db.commit()
+    return {"ok": True}
+
+
+@app.patch("/admin/commercial/products/{product_id}")
+def update_product(product_id: int, payload: ShopProductIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    p = db.execute(select(ShopProduct).where(ShopProduct.id == product_id)).scalar_one_or_none()
+    if p is None:
+        raise HTTPException(404, "Prodotto non trovato")
+    p.name = (payload.name or p.name)[:160]
+    p.description = (payload.description or "")[:1000]
+    p.image_url = payload.image_url
+    p.category = (payload.category or "")[:80]
+    p.price_cents = max(0, int(payload.price_cents or 0))
+    p.affiliate_link = payload.affiliate_link
+    p.active = payload.active
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/admin/commercial/products/{product_id}")
+def delete_product(product_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    p = db.execute(select(ShopProduct).where(ShopProduct.id == product_id)).scalar_one_or_none()
+    if p is None:
+        raise HTTPException(404, "Prodotto non trovato")
+    db.delete(p)
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/admin/commercial/coupons")
+def list_coupons(db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    rows = db.execute(select(Coupon).where(Coupon.family_id == auth.family_id)).scalars().all()
+    return [{"id": c.id, "code": c.code, "description": c.description,
+             "discount_percent": int(c.discount_percent or 0),
+             "valid_from": c.valid_from, "valid_to": c.valid_to, "active": c.active} for c in rows]
+
+
+@app.post("/admin/commercial/coupons")
+def create_coupon(payload: CouponIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    db.add(Coupon(family_id=auth.family_id, code=payload.code[:80],
+                  description=(payload.description or "")[:300],
+                  discount_percent=max(0, min(int(payload.discount_percent or 0), 100)),
+                  valid_from=payload.valid_from, valid_to=payload.valid_to, active=payload.active))
+    db.commit()
+    return {"ok": True}
+
+
+@app.patch("/admin/commercial/coupons/{coupon_id}")
+def update_coupon(coupon_id: int, payload: CouponIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    c = db.execute(select(Coupon).where(Coupon.id == coupon_id)).scalar_one_or_none()
+    if c is None:
+        raise HTTPException(404, "Coupon non trovato")
+    c.code = (payload.code or c.code)[:80]
+    c.description = (payload.description or "")[:300]
+    c.discount_percent = max(0, min(int(payload.discount_percent or 0), 100))
+    c.valid_from = payload.valid_from
+    c.valid_to = payload.valid_to
+    c.active = payload.active
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/admin/commercial/coupons/{coupon_id}")
+def delete_coupon(coupon_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    c = db.execute(select(Coupon).where(Coupon.id == coupon_id)).scalar_one_or_none()
+    if c is None:
+        raise HTTPException(404, "Coupon non trovato")
+    db.delete(c)
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/admin/commercial/partners")
+def list_partners(db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    rows = db.execute(select(PartnerBusiness).where(PartnerBusiness.family_id == auth.family_id)).scalars().all()
+    return [{"id": p.id, "name": p.name, "category": p.category, "link": p.link, "active": p.active} for p in rows]
+
+
+@app.post("/admin/commercial/partners")
+def create_partner(payload: PartnerBusinessIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    db.add(PartnerBusiness(family_id=auth.family_id, name=payload.name[:160],
+                           category=payload.category[:80], link=payload.link, active=payload.active))
+    db.commit()
+    return {"ok": True}
+
+
+@app.patch("/admin/commercial/partners/{partner_id}")
+def update_partner(partner_id: int, payload: PartnerBusinessIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    p = db.execute(select(PartnerBusiness).where(PartnerBusiness.id == partner_id)).scalar_one_or_none()
+    if p is None:
+        raise HTTPException(404, "Partner non trovato")
+    p.name = (payload.name or p.name)[:160]
+    p.category = (payload.category or "")[:80]
+    p.link = payload.link
+    p.active = payload.active
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/admin/commercial/partners/{partner_id}")
+def delete_partner(partner_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    p = db.execute(select(PartnerBusiness).where(PartnerBusiness.id == partner_id)).scalar_one_or_none()
+    if p is None:
+        raise HTTPException(404, "Partner non trovato")
+    db.delete(p)
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/admin/commercial/giftcards")
+def list_giftcards(db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    rows = db.execute(select(GiftCard).where(GiftCard.family_id == auth.family_id)).scalars().all()
+    return [{"id": g.id, "name": g.name, "provider": g.provider,
+             "value_cents": int(g.value_cents or 0), "active": g.active} for g in rows]
+
+
+@app.post("/admin/commercial/giftcards")
+def create_giftcard(payload: GiftCardIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    db.add(GiftCard(family_id=auth.family_id, name=payload.name[:160],
+                    provider=payload.provider, value_cents=max(0, int(payload.value_cents or 0)),
+                    active=payload.active))
+    db.commit()
+    return {"ok": True}
+
+
+@app.patch("/admin/commercial/giftcards/{giftcard_id}")
+def update_giftcard(giftcard_id: int, payload: GiftCardIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    g = db.execute(select(GiftCard).where(GiftCard.id == giftcard_id)).scalar_one_or_none()
+    if g is None:
+        raise HTTPException(404, "Gift card non trovata")
+    g.name = (payload.name or g.name)[:160]
+    g.provider = payload.provider
+    g.value_cents = max(0, int(payload.value_cents or 0))
+    g.active = payload.active
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/admin/commercial/giftcards/{giftcard_id}")
+def delete_giftcard(giftcard_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    g = db.execute(select(GiftCard).where(GiftCard.id == giftcard_id)).scalar_one_or_none()
+    if g is None:
+        raise HTTPException(404, "Gift card non trovata")
+    db.delete(g)
+    db.commit()
+    return {"ok": True}
+
+
+# ───────────────────────── Endpoint: piani Premium ─────────────────────────
+
+@app.get("/admin/commercial/plans")
+def list_plans(db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    rows = db.execute(select(PremiumPlan).where(PremiumPlan.family_id == auth.family_id)).scalars().all()
+    return [_serialize_plan(p) for p in rows]
+
+
+@app.post("/admin/commercial/plans")
+def create_plan(payload: PremiumPlanIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    if payload.interval not in ("monthly", "annual"):
+        raise HTTPException(400, "interval deve essere monthly o annual")
+    p = PremiumPlan(family_id=auth.family_id, name=payload.name[:120],
+                    price_cents=max(0, int(payload.price_cents)), interval=payload.interval,
+                    features=json.dumps(payload.features or []), active=payload.active)
+    db.add(p)
+    db.flush()
+    for f in (payload.features or []):
+        _add_child_feature(db, p.id, str(f))
+    audit(db, auth, "commercial.plan.create", p.name)
+    db.commit()
+    return {"ok": True}
+
+
+@app.patch("/admin/commercial/plans/{plan_id}")
+def update_plan(plan_id: int, payload: PremiumPlanIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    p = db.execute(select(PremiumPlan).where(PremiumPlan.id == plan_id)).scalar_one_or_none()
+    if p is None:
+        raise HTTPException(404, "Piano non trovato")
+    if payload.interval not in ("monthly", "annual"):
+        raise HTTPException(400, "interval deve essere monthly o annual")
+    p.name = (payload.name or p.name)[:120]
+    p.price_cents = max(0, int(payload.price_cents))
+    p.interval = payload.interval
+    p.features = json.dumps(payload.features or [])
+    p.active = payload.active
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/admin/commercial/plans/{plan_id}")
+def delete_plan(plan_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    db.execute(delete(PremiumFeature).where(PremiumFeature.plan_id == plan_id))
+    p = db.execute(select(PremiumPlan).where(PremiumPlan.id == plan_id)).scalar_one_or_none()
+    if p is None:
+        raise HTTPException(404, "Piano non trovato")
+    db.delete(p)
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/admin/commercial/plans/{plan_id}/features")
+def add_plan_feature(plan_id: int, payload: dict, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    p = db.execute(select(PremiumPlan).where(PremiumPlan.id == plan_id)).scalar_one_or_none()
+    if p is None:
+        raise HTTPException(404, "Piano non trovato")
+    name = (payload or {}).get("name")
+    if not name:
+        raise HTTPException(400, "name obbligatorio")
+    _add_child_feature(db, plan_id, str(name)[:120])
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/admin/commercial/plans/{plan_id}/features/{feature_id}")
+def delete_plan_feature(plan_id: int, feature_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    f = db.execute(select(PremiumFeature).where(PremiumFeature.id == feature_id)).scalar_one_or_none()
+    if f is None or f.plan_id != plan_id:
+        raise HTTPException(404, "Funzionalità non trovata")
+    db.delete(f)
+    db.commit()
+    return {"ok": True}
+
+# ───────────────────────── Endpoint: posizioni pubblicitarie e abbonamenti ─────────────────────────
+
+@app.get("/admin/commercial/placements")
+def list_placements(db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    rows = db.execute(select(AdPlacement).where(AdPlacement.family_id == auth.family_id)).scalars().all()
+    return [{"id": p.id, "campaign_id": p.campaign_id, "position": p.position,
+             "rule": json.loads(p.rule or "{}"), "active": p.active} for p in rows]
+
+
+@app.post("/admin/commercial/placements")
+def create_placement(payload: AdPlacementIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    if payload.position not in ("banner", "interstitial", "rewarded"):
+        raise HTTPException(400, "position deve essere banner, interstitial o rewarded")
+    if db.execute(select(AdPlacement).where(
+        AdPlacement.family_id == auth.family_id, AdPlacement.position == payload.position)).scalar_one_or_none():
+        raise HTTPException(400, "Esiste già una posizione per ogni tipo di annuncio")
+    db.add(AdPlacement(family_id=auth.family_id, campaign_id=payload.campaign_id,
+                       position=payload.position, rule=json.dumps(payload.rule or {}), active=payload.active))
+    db.commit()
+    return {"ok": True}
+
+
+@app.patch("/admin/commercial/placements/{placement_id}")
+def update_placement(placement_id: int, payload: AdPlacementIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    p = db.execute(select(AdPlacement).where(AdPlacement.id == placement_id)).scalar_one_or_none()
+    if p is None:
+        raise HTTPException(404, "Posizione non trovata")
+    if payload.position not in ("banner", "interstitial", "rewarded"):
+        raise HTTPException(400, "position non valido")
+    p.campaign_id = payload.campaign_id
+    p.position = payload.position
+    p.rule = json.dumps(payload.rule or {})
+    p.active = payload.active
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/admin/commercial/placements/{placement_id}")
+def delete_placement(placement_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    p = db.execute(select(AdPlacement).where(AdPlacement.id == placement_id)).scalar_one_or_none()
+    if p is None:
+        raise HTTPException(404, "Posizione non trovata")
+    db.delete(p)
+    db.commit()
+    return {"ok": True}
+
+
+def _verify_subscription(payload: VerifySubscriptionIn, db: Session, auth: Auth) -> dict:
+    child = child_in_family(db, auth.family_id, payload.child_id)
+    plan = db.execute(select(PremiumPlan).where(PremiumPlan.id == payload.product_id)).scalar_one_or_none()
+    if plan is None:
+        raise HTTPException(404, "Piano non trovato")
+    existing = db.execute(select(Subscription).where(Subscription.child_id == child.id)).scalar_one_or_none()
+    now = datetime.utcnow()
+    if existing is not None:
+        existing.status = "active"
+        existing.plan_id = plan.id
+        existing.source = (payload.purchase_token or "billing")[:64]
+        existing.renews_at = now + (timedelta(days=365) if plan.interval == "annual" else timedelta(days=30))
+    else:
+        db.add(Subscription(family_id=child.family_id, child_id=child.id, plan_id=plan.id,
+                             status="active", renews_at=now + (timedelta(days=365) if plan.interval == "annual" else timedelta(days=30)),
+                             source=(payload.purchase_token or "billing")[:64]))
+    db.commit()
+    notify(db, child.user_id, "Abbonamento Premium attivato",
+           f"Piano '{plan.name}' attivo per il figlio {child.name}", child.family_id,
+           kind="subscription", sender_id=auth.user_id)
+    return {"ok": True, "child_id": child.id, "plan_id": plan.id, "plan_name": plan.name}
+
+
+@app.post("/admin/commercial/subscriptions/verify")
+def verify_subscription(payload: VerifySubscriptionIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    return _verify_subscription(payload, db, auth)
+
+
+# ───────────────────────── Endpoint: eventi pubblicità ─────────────────────────
+
+@app.post("/ad/events")
+def record_ad_event(payload: AdEventIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    pl = db.execute(select(AdPlacement).where(AdPlacement.id == payload.placement_id)).scalar_one_or_none()
+    if pl is None:
+        raise HTTPException(404, "Posizione pubblicità non trovata")
+    if payload.type not in ("impression", "click", "conversion"):
+        raise HTTPException(400, "type deve essere impression, click o conversion")
+    db.add(AdEvent(family_id=auth.family_id, placement_id=pl.id, campaign_id=pl.campaign_id,
+                    day=datetime.utcnow().strftime("%Y-%m-%d"), type=payload.type,
+                    package_name=payload.package_name, value_cents=max(0, int(payload.value_cents or 0))))
+    db.commit()
+    return {"ok": True}
+
+
+# ───────────────────────── Statistiche e ricavi ─────────────────────────
+
+@app.get("/admin/commercial/stats")
+def commercial_stats(db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    events = db.execute(select(AdEvent)).scalars().all()
+    per_campaign: dict[int, dict] = {}
+    for e in events:
+        c = db.execute(select(AdCampaign).where(AdCampaign.id == e.campaign_id)).scalar_one_or_none() if e.campaign_id else None
+        key = e.campaign_id if e.campaign_id is not None else ("placement", e.placement_id)
+        d = per_campaign.setdefault(key, {"impressions": 0, "clicks": 0, "conversions": 0, "revenue_cents": 0, "commission_cents": 0})
+        if e.type == "impression":
+            d["impressions"] += 1
+        elif e.type == "click":
+            d["clicks"] += 1
+        else:
+            d["conversions"] += 1
+            d["revenue_cents"] += int(e.value_cents or 0)
+    total = {"impressions": 0, "clicks": 0, "conversions": 0, "revenue_cents": 0, "commission_cents": 0}
+    for key, d in per_campaign.items():
+        for k in total:
+            total[k] += d[k]
+        c = None
+        if isinstance(key, int):
+            c = db.execute(select(AdCampaign).where(AdCampaign.id == key)).scalar_one_or_none()
+        if c is not None and c.commission_percent:
+            total["commission_cents"] += int(round(d["revenue_cents"] * c.commission_percent / 100.0))
+    return {"impressions": total["impressions"], "clicks": total["clicks"],
+            "conversions": total["conversions"], "revenue_cents": total["revenue_cents"],
+            "commission_cents": total["commission_cents"]}
+
+
+# ───────────────────────── Endpoint pubblici per l'app User ─────────────────────────
+
+@app.get("/commercial/products")
+def public_products(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    rows = db.execute(select(ShopProduct).where(ShopProduct.family_id == auth.family_id, ShopProduct.active == True)).scalars().all()
+    return [{"id": p.id, "name": p.name, "description": p.description,
+             "image_url": p.image_url, "category": p.category,
+             "price_cents": int(p.price_cents or 0), "affiliate_link": p.affiliate_link} for p in rows]
+
+
+@app.get("/commercial/coupons")
+def public_coupons(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    today = datetime.utcnow().strftime("%Y-%m-%d")
+    rows = db.execute(select(Coupon).where(
+        Coupon.family_id == auth.family_id, Coupon.active == True)).scalars().all()
+    out = [c for c in rows
+           if (not c.valid_from or c.valid_from <= today) and (not c.valid_to or c.valid_to >= today)]
+    return [{"id": c.id, "code": c.code, "description": c.description,
+             "discount_percent": int(c.discount_percent or 0)} for c in out]
+
+
+@app.get("/commercial/giftcards")
+def public_giftcards(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    rows = db.execute(select(GiftCard).where(GiftCard.family_id == auth.family_id, GiftCard.active == True)).scalars().all()
+    return [{"id": g.id, "name": g.name, "provider": g.provider, "value_cents": int(g.value_cents or 0)} for g in rows]
+
+
+@app.get("/commercial/plans")
+def public_plans(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    rows = db.execute(select(PremiumPlan).where(PremiumPlan.family_id == auth.family_id, PremiumPlan.active == True)).scalars().all()
+    return [_serialize_plan(p) for p in rows]
+
+
+@app.get("/family/premium")
+def family_premium(child_id: int | None = None, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    ids = visible_child_ids(db, auth)
+    if child_id is None:
+        if not ids:
+            raise HTTPException(403, "Nessun figlio")
+        child_id = ids[0] if auth.is_admin else ids[0]
+    child = _child_of(db, auth, child_id, admin=auth.is_admin)
+    sub = db.execute(select(Subscription).where(Subscription.child_id == child.id)).scalar_one_or_none()
+    plan = None
+    if sub is not None and sub.plan_id is not None:
+        plan = db.execute(select(PremiumPlan).where(PremiumPlan.id == sub.plan_id)).scalar_one_or_none()
+    if sub is None or sub.status != "active":
+        return {"active": False, "plans": [ _serialize_plan(p) for p in db.execute(
+            select(PremiumPlan).where(PremiumPlan.family_id == auth.family_id, PremiumPlan.active == True)).scalars().all()]}
+    features = []
+    if plan is not None:
+        features = [r.name for r in db.execute(select(PremiumFeature).where(PremiumFeature.plan_id == plan.id)).scalars().all()]
+    return {"active": True, "child_id": child.id,
+            "plan": _serialize_plan(plan) if plan else None,
+            "features": features,
+            "renews_at": sub.renews_at.isoformat() + "Z" if sub.renews_at else None}
+
+Base.metadata.create_all(engine)

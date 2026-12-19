@@ -30,6 +30,12 @@
         android:usesCleartextTraffic="${usesCleartext}"
         android:networkSecurityConfig="@xml/network_security_config">
 
+        <!-- Google AdMob: ID di test (Google pubblica questi ID per sviluppo).
+             Per la produzione sostituire con l'App ID di produzione. -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-3940256099942544~3347511713" />
+
         <activity
             android:name=".SplashActivity"
             android:exported="true"
@@ -54,6 +60,7 @@
         <activity android:name=".HelpActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".ParentalControlActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".DigitalWellbeingActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".CommercialActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".MvcInfoActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".DeviceStatusActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".CallConsentActivity" android:exported="false" android:screenOrientation="portrait" />

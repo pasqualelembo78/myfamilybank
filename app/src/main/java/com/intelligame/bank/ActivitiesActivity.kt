@@ -203,17 +203,17 @@ class ActivitiesActivity : BaseNavActivity() {
             }
             "videochiamata" -> {
                 builder.setMessage("Segna l'attività come completata. Il genitore riceverà una notifica e potrà richiedere una verifica audio/video, che partirà solo se accetti.")
-                    .setPositiveButton("Segna completato") { _, _ -> submit(a.optInt("id"), note.text.toString(), null) }
+                    .setPositiveButton("Segna completato") { _, _ -> submitAfterReward(a, note.text.toString()) }
                     .setNegativeButton("Annulla", null)
             }
             "nessuna", "manuale" -> {
                 builder.setMessage("Nessuna prova automatica richiesta.")
-                    .setPositiveButton("Invia richiesta") { _, _ -> submit(a.optInt("id"), note.text.toString(), null) }
+                    .setPositiveButton("Invia richiesta") { _, _ -> submitAfterReward(a, note.text.toString()) }
                     .setNegativeButton("Annulla", null)
             }
             else -> {
                 builder.setNeutralButton("Con foto") { _, _ -> pickPhoto(a, note.text.toString()) }
-                    .setPositiveButton("Senza foto") { _, _ -> submit(a.optInt("id"), note.text.toString(), null) }
+                    .setPositiveButton("Senza foto") { _, _ -> submitAfterReward(a, note.text.toString()) }
                     .setNegativeButton("Annulla", null)
             }
         }
@@ -230,6 +230,16 @@ class ActivitiesActivity : BaseNavActivity() {
     private fun verificationLabel(value: String): String {
         val i = verificationValues.indexOf(value)
         return if (i >= 0) verificationLabels[i] else value.replace('_', ' ')
+    }
+
+    // "Conferma di un obiettivo raggiunto": la richiesta viene inviata
+    // solo dopo il premio AdMob confermato da Google.
+    private fun submitAfterReward(a: JSONObject, note: String) {
+        AdMobManager.showRewarded(this, this, {
+            submit(a.optInt("id"), note, null)
+        }, {
+            toast("Annuncio non disponibile: invio sospeso, nessuna penalità")
+        })
     }
 
     private fun submit(activityId: Int, note: String, photoUri: Uri?) {

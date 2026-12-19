@@ -1,0 +1,73 @@
+# Monetizzazione (Admin hub + AdMob/Billing per User)
+
+## 1. Centro commerciale (Admin)
+
+Sezione **Centro commerciale**, raggiungibile da "Altro → Centro commerciale"
+(`CommercialActivity`), con tutte le sezioni effettivamente collegate al backend:
+
+- **Pubblicità e Sponsor**: campagne (`AdCampaign`: nome, descrizione, stato,
+  date, immagine, link, commissione %), sponsor (`Sponsor`) e relazione
+  campagna↔sponsor.
+- **Family Shop**: prodotti (`ShopProduct`: nome, descrizione, immagine,
+  categoria, prezzo, link affiliato).
+- **Family Deals**: coupon (`Coupon`: codice, descrizione, sconto %, validità).
+- **Family Premium**: piani (`PremiumPlan`: prezzo, intervallo mensile/annuale,
+  funzionalità) e verifica abbonamento (`POST /admin/commercial/subscriptions/verify`).
+- **Gift Card**: buoni regalo (`GiftCard`: nome, provider, valore).
+- **Partner locali**: attività commerciali convenzionate (`PartnerBusiness`).
+- **Statistiche e Ricavi**: `GET /admin/commercial/stats` (impressioni, click,
+  conversioni, ricavi e commissioni, derivati dagli eventi pubblicità).
+
+Endpoint principali:
+`GET/POST /admin/commercial/campaigns|...`, `.../campaigns/{id}/sponsors`,
+`.../sponsors`, `.../products`, `.../coupons`, `.../partners`, `.../giftcards`,
+`.../plans`, `.../plans/{id}/features`, `.../placements`,
+`POST /admin/commercial/subscriptions/verify`, `GET /admin/commercial/stats`,
+`POST /ad/events`, `GET /commercial/products|coupons|giftcards|plans`,
+`GET /family/premium`.
+
+Endpoint pubblici (User): catalogo prodotti, coupon attivi, gift card, piani
+Premium attivi, stato abbonamento del figlio.
+
+## 2. Google AdMob (app User)
+
+- App ID di test nel manifest (`ca-app-pub-3940256099942544~3347511713`); per
+  produzione sostituire con l'App ID reale.
+- **Rewarded** (`AdMobManager.showRewarded`): collegato solo a azioni reali:
+  - conferma di un obiettivo raggiunto (richiesta di attività → `ActivitiesActivity`);
+  - riscatto di una ricompensa (richiesta premio → `RewardsActivity`).
+  Il premio viene riconosciuto solo con `onUserEarnedReward` di Google; se
+  l'annuncio non è disponibile il funzionamento dell'azione non viene
+  compromesso.
+- **Interstitial** (`AdMobManager.showInterstitial`): usato solo in passaggi
+  naturali di navigazione (es. Home → Attività/Obiettivi/Premi).
+- **Banner**: posizione `banner` configurabile dal backend
+  (`AdPlacement`); la UI User può mostrarla come elemento non invasivo
+  (integrazione residua: la classe BannerView non è disponibile con le
+  dipendenze offline; predisporre tramite `AdPlacement.position = "banner"`).
+
+Vincoli rispettati: niente pubblicità personalizzata/profilazione, niente
+annunci durante attività/pagamenti/conferme delicate, errori di caricamento
+gestiti senza bloccare l'uso dell'app.
+
+## 3. Family Premium
+
+- Pianisti mensili/annuali configurabili da Admin.
+- Verifica abbonamento lato server: `POST /admin/commercial/subscriptions/verify`
+  (payload: child_id, product_id, purchase_token) crea/aggiorna la
+  `Subscription` del figlio e notifica il figlio.
+- Lo stato è consultabile con `GET /family/premium`.
+- Google Play Billing è predisposta come dipendenza (`com.android.billingclient:billing`)
+  ma gli acquisti reali non sono attivati finché non configurati (prodotti di
+  billing, merchant account).
+
+## 4. Privacy
+
+Non vengono raccolti dati per pubblicità: gli eventi pubblicità (`/ad/events`)
+contengono solo tipo, posizionalità, package (opzionale) e valore della
+conversione. Nessuna profilazione dei bambini.
+
+## 5. Test
+
+`backend/tests/test_commercial.py` (creazione entità, piani con funzionalità,
+verifica abbonamento, eventi pubblicità e statistiche/commissioni).

@@ -96,4 +96,8 @@ dependencies {
     // GPS: Google Play Services Location (FusedLocationProvider) per rilevamento
     // a basso consumo in foreground service, senza accessi nascosti.
     implementation 'com.google.android.gms:play-services-location:21.3.0'
+    // Monetizzazione: Google AdMob (banner, interstitial, rewarded) e Google Play Billing.
+    // Le credenziali di produzione (App ID / unit IDs) vanno configurate manualmente.
+    implementation 'com.google.android.gms:play-services-ads:22.6.0'
+    implementation 'com.android.billingclient:billing:6.2.1'
 }
