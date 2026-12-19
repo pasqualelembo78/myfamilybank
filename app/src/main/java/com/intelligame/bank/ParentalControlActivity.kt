@@ -58,15 +58,15 @@ class ParentalControlActivity : BaseNavActivity() {
         root.addView(UiKit.subtitle(this, "Sezione Premium (test)"))
         val card = UiKit.card(this,
             UiKit.row(this, "Stato", "🔒 Bloccato"),
-            UiKit.row(this, "Costo sblocco", "100 MVC"),
-            UiKit.row(this, "Il tuo saldo MVC", SessionManager.fmtMvc(balanceCents))
+            UiKit.row(this, "Costo sblocco", "100 MVC (1.00 EUR)"),
+            UiKit.row(this, "Il tuo saldo MVC", SessionManager.fmtAmount(balanceCents))
         )
         card.addView(TextView(this).apply {
             text = "Il Controllo Parentale è una sezione premium. In questa versione di test puoi sbloccarla usando il budget MVC già disponibile.\n\nIn futuro il budget iniziale potrà essere 0 e lo sblocco potrà avvenire pagando o completando attività."
             textSize = 13f; setTextColor(Color.parseColor(UiKit.TEXT_DIM)); setPadding(0, dp(8), 0, dp(8))
         })
         root.addView(card)
-        root.addView(UiKit.button(this, "🔓 Sblocca con 100 MVC", "#2E7D32") { unlockParentalControl() })
+        root.addView(UiKit.button(this, "🔓 Sblocca con 100 MVC (1.00 EUR)", "#2E7D32") { unlockParentalControl() })
         root.addView(UiKit.button(this, "Cos'è MVC?", "#455A64") {
             startActivity(Intent(this, MvcInfoActivity::class.java))
         })

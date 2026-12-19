@@ -43,7 +43,7 @@ class RewardsActivity : BaseNavActivity() {
                     val r = arr.getJSONObject(i)
                     val restrictedTo = r.optInt("allowed_child_id", 0)
                     val card = UiKit.card(this,
-                        UiKit.row(this, "🎁 ${r.optString("name")}", SessionManager.fmtMvc(r.optInt("price_cents", 0))),
+                        UiKit.row(this, "🎁 ${r.optString("name")}", SessionManager.fmtAmount(r.optInt("price_cents", 0))),
                         UiKit.row(this, "Descrizione", r.optString("description", "-")),
                         UiKit.row(this, "Disponibilità", r.optInt("available", 0).toString()),
                         UiKit.row(this, "Visibile a", if (restrictedTo == 0) "Tutti i figli" else members.firstOrNull { it.optInt("id") == restrictedTo }?.optString("name") ?: "Figlio #$restrictedTo")

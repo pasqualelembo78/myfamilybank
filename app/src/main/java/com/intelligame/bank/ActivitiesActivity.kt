@@ -54,7 +54,7 @@ class ActivitiesActivity : BaseNavActivity() {
                 for (i in 0 until arr.length()) {
                     val a = arr.getJSONObject(i)
                     val card = UiKit.card(this,
-                        UiKit.row(this, a.optString("name"), SessionManager.fmtMvc(a.optInt("reward_cents", 0))),
+                        UiKit.row(this, a.optString("name"), SessionManager.fmtAmount(a.optInt("reward_cents", 0))),
                         UiKit.row(this, "Frequenza", a.optString("frequency", "")),
                         UiKit.row(this, "Verifica", verificationLabel(a.optString("verification", "foto_facoltativa"))),
                         UiKit.row(this, "Descrizione", a.optString("description", "-")),
@@ -85,7 +85,7 @@ class ActivitiesActivity : BaseNavActivity() {
     private fun showDailyPack() {
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
         layout.addView(TextView(this).apply {
-            text = "Verranno create (se non esistono già):\n• Rifare il letto — 10 MVC\n• Riordinare la camera — 20 MVC\n• Igiene personale mattina e sera — 10 MVC\n• Svolgere tutti i compiti — 40 MVC\n• Preparare lo zaino — 10 MVC\n• Apparecchiare o sparecchiare — 10 MVC\n• Riordinare dopo aver utilizzato qualcosa — 10 MVC"
+            text = "Verranno create (se non esistono già):\n• Rifare il letto — 10 MVC (0.10 EUR)\n• Riordinare la camera — 20 MVC (0.20 EUR)\n• Igiene personale mattina e sera — 10 MVC (0.10 EUR)\n• Svolgere tutti i compiti — 40 MVC (0.40 EUR)\n• Preparare lo zaino — 10 MVC (0.10 EUR)\n• Apparecchiare o sparecchiare — 10 MVC (0.10 EUR)\n• Riordinare dopo aver utilizzato qualcosa — 10 MVC (0.10 EUR)"
             textSize = 13f; setPadding(0, 0, 0, dp(8))
         })
         val checks = mutableListOf<CheckBox>()

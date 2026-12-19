@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.widget.*
+import org.json.JSONObject
 import kotlin.concurrent.thread
 
 class SettingsActivity : BaseNavActivity() {
@@ -25,6 +26,28 @@ class SettingsActivity : BaseNavActivity() {
             UiKit.row(this, "Famiglia", SessionManager.familyName(this)),
             UiKit.row(this, "API", SessionManager.baseUrl(this))
         ))
+
+        if (SessionManager.isAdmin()) {
+            body.addView(UiKit.section(this, "Limite giornaliero (Attività)"))
+            val limitField = EditText(this).apply {
+                hint = "Limite giornaliero in MVC (0 = nessun limite)"
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            }
+            thread {
+                val r = ApiClient.get(this, "/activity-limit")
+                runOnUiThread {
+                    if (r.ok) limitField.setText(r.json().optInt("daily_limit_cents", 0).toString())
+                }
+            }
+            val limitCard = UiKit.card(this, limitField)
+            limitCard.addView(UiKit.button(this, "Salva limite", "#F57C00") {
+                val v = limitField.text.toString().toIntOrNull() ?: 0
+                doAsync({ ApiClient.patchJson(this, "/admin/activity-limit", JSONObject().put("daily_limit_mvc", v)) }) { r ->
+                    toast(if (r.ok) "Limite salvato (${r.json().optInt("daily_limit_cents", v)})" else r.message())
+                }
+            })
+            body.addView(limitCard)
+        }
 
         body.addView(UiKit.section(this, "Server"))
         val url = EditText(this).apply {
@@ -62,6 +85,8 @@ class SettingsActivity : BaseNavActivity() {
 
         setContentView(UiKit.scroll(this, body))
     }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     private fun loadNotifications(notifBox: LinearLayout) {
         notifBox.removeAllViews()

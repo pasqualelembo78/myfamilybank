@@ -39,7 +39,7 @@ class MovementsActivity : BaseNavActivity() {
                     val sign = if (amt >= 0) "+" else "-"
                     val color = if (amt >= 0) "#00C853" else "#FF5252"
                     val card = UiKit.card(this,
-                        UiKit.row(this, m.optString("reason", "Movimento"), "$sign${SessionManager.fmtMvc(abs(amt))}"),
+                        UiKit.row(this, m.optString("reason", "Movimento"), "$sign${SessionManager.fmtAmount(abs(amt))}"),
                         UiKit.row(this, "Tipo", m.optString("kind", "")),
                         UiKit.row(this, "Data", m.optString("date", ""))
                     )

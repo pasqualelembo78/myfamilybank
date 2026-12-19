@@ -826,6 +826,10 @@ class DailyActivitiesIn(BaseModel):
     child_ids: list[int] = []
 
 
+class ActivityLimitIn(BaseModel):
+    daily_limit_mvc: int  # 0 = nessun limite
+
+
 class ActivityUpdateIn(BaseModel):
     name: str | None = None
     description: str | None = None
@@ -1056,11 +1060,37 @@ def _family_settings(fam: Family) -> dict:
     # Default per app di test: 100 MVC disponibili per sblocchi admin.
     data.setdefault("admin_mvc_cents", 100)
     data.setdefault("parental_control_unlocked", False)
+    # Limite massimo guadagnabile da attività in un giorno (0 = disabilitato).
+    data.setdefault("daily_earning_limit_cents", 0)
     return data
 
 
 def _save_family_settings(fam: Family, data: dict):
     fam.settings_json = json.dumps(data, ensure_ascii=False)
+
+
+def _daily_limit(fam: Family) -> int:
+    return max(0, int(_family_settings(fam).get("daily_earning_limit_cents", 0)))
+
+
+def _earned_today(db: Session, family_id: int, child_id: int, day_key: str) -> int:
+    """MVC già accreditati da attività approvate in un dato giorno."""
+    sub_ids = db.execute(
+        select(Submission.id).where(
+            Submission.family_id == family_id, Submission.child_id == child_id,
+            Submission.day_key == day_key, Submission.status == "approved",
+        )
+    ).scalars().all()
+    if not sub_ids:
+        return 0
+    return int(db.execute(
+        select(func.coalesce(func.sum(LedgerEntry.amount_cents), 0)).where(
+            LedgerEntry.family_id == family_id,
+            LedgerEntry.ref_type == "submission",
+            LedgerEntry.ref_id.in_(sub_ids),
+            LedgerEntry.amount_cents > 0,
+        )
+    ).scalar_one())
 
 
 @app.get("/families/current")
@@ -1084,10 +1114,14 @@ def mvc_info(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
         "rate_label": "1 EUR = 100 MVC",
         "description": "MVC (Mevacoin) è la moneta virtuale di MyFamilyBank. I bambini guadagnano MVC completando attività e possono spenderli per premi o obiettivi.",
         "admin_balance_cents": int(s.get("admin_mvc_cents", 100)) if auth.is_admin else None,
-        "admin_balance_mvc": fmt_mvc(int(s.get("admin_mvc_cents", 100))) if auth.is_admin else None,
+        "admin_balance_mvc": str(int(s.get("admin_mvc_cents", 100))) if auth.is_admin else None,
+        "admin_balance_eur": fmt_mvc(int(s.get("admin_mvc_cents", 100))) if auth.is_admin else None,
         "parental_control_unlocked": bool(s.get("parental_control_unlocked", False)),
         "parental_control_unlock_cost_cents": 100,
         "parental_control_unlock_cost_mvc": "100 MVC",
+        "daily_limit_mvc": _daily_limit(fam),
+        "daily_earning_limit_cents": _daily_limit(fam),
+        "daily_earning_limit_eur": fmt_mvc(_daily_limit(fam)),
     }
 
 
@@ -1110,7 +1144,47 @@ def unlock_parental_control(db: Session = Depends(get_db), auth: Auth = Depends(
     audit(db, auth, "admin.mvc.unlock_parental_control", "Parental Control", {"cost_mvc": cost, "balance_mvc": s["admin_mvc_cents"]})
     db.commit()
     return {"ok": True, "already_unlocked": False, "admin_balance_cents": s["admin_mvc_cents"],
-            "admin_balance_mvc": fmt_mvc(s["admin_mvc_cents"]), "parental_control_unlocked": True}
+            "admin_balance_mvc": str(s["admin_mvc_cents"]), "parental_control_unlocked": True}
+
+
+@app.get("/activity-limit")
+def get_activity_limit(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    """Limite giornaliero di MVC da attività, con progresso del figlio (se noto)."""
+    fam = db.get(Family, auth.family_id)
+    if fam is None:
+        raise HTTPException(404, "Famiglia non trovata")
+    limit = _daily_limit(fam)
+    day = datetime.now().strftime("%Y-%m-%d")
+    child_ids = visible_child_ids(db, auth)
+    earned = sum(_earned_today(db, auth.family_id, cid, day) for cid in child_ids) if child_ids else 0
+    remaining = max(0, limit - earned) if limit > 0 else -1
+    return {
+        "daily_limit_cents": limit,
+        "daily_limit_mvc": limit,
+        "daily_limit_eur": fmt_mvc(limit),
+        "enabled": limit > 0,
+        "earned_today_cents": earned,
+        "earned_today_eur": fmt_mvc(earned),
+        "remaining_cents": remaining,
+        "day": day,
+    }
+
+
+@app.patch("/admin/activity-limit")
+def set_activity_limit(payload: ActivityLimitIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    fam = db.get(Family, auth.family_id)
+    if fam is None:
+        raise HTTPException(404, "Famiglia non trovata")
+    value = payload.daily_limit_mvc
+    if value < 0 or value > 100000:
+        raise HTTPException(400, "Limite non valido (0 = nessun limite, max 100000 MVC)")
+    s = _family_settings(fam)
+    s["daily_earning_limit_cents"] = value
+    _save_family_settings(fam, s)
+    audit(db, auth, "admin.activity_limit.update", "Limite giornaliero", {"daily_limit_mvc": value})
+    db.commit()
+    return {"ok": True, "daily_limit_cents": value, "daily_limit_mvc": value,
+            "daily_limit_eur": fmt_mvc(value), "enabled": value > 0}
 
 
 def serialize_child(db: Session, c: Child) -> dict:
@@ -1618,9 +1692,17 @@ def review_submission(submission_id: int, approve: bool, db: Session, auth: Auth
     a = db.get(Activity, s.activity_id)
     tx_id = None
     net = 0
+    capped = False
+    limit = 0
     if approve and a:
         w = wallet_for(db, auth.family_id, child.id, lock=True)
         gross = a.reward_cents
+        fam = db.get(Family, auth.family_id)
+        limit = _daily_limit(fam) if fam else 0
+        if limit > 0:
+            earned = _earned_today(db, auth.family_id, child.id, s.day_key)
+            gross = min(gross, max(0, limit - earned))
+            capped = gross < a.reward_cents
         used = min(w.withholding_cents, gross)
         w.withholding_cents -= used
         net = gross - used
@@ -1633,13 +1715,18 @@ def review_submission(submission_id: int, approve: bool, db: Session, auth: Auth
     s.status = "approved" if approve else "rejected"
     s.reviewed_at = datetime.utcnow()
     s.reviewed_by = auth.user_id
-    audit(db, auth, "admin.submission.approve" if approve else "admin.submission.reject", str(s.id))
+    audit(db, auth, "admin.submission.approve" if approve else "admin.submission.reject", str(s.id),
+          {"credited_mvc": net, "capped": capped, "daily_limit_mvc": limit})
     if child.user_id:
-        notify(db, child.user_id, "Richiesta approvata" if approve else "Richiesta rifiutata",
-               f"{a.name if a else 'Attività'}: {fmt_mvc(net)} MVC" if approve else "La richiesta è stata rifiutata",
-               auth.family_id)
+        if approve:
+            msg = (f"{a.name if a else 'Attività'}: {net} MVC ({fmt_mvc(net)} EUR)"
+                   + (f" — limite giornaliero di {limit} MVC raggiunto" if capped else ""))
+        else:
+            msg = "La richiesta è stata rifiutata"
+        notify(db, child.user_id, "Richiesta approvata" if approve else "Richiesta rifiutata", msg, auth.family_id)
     db.commit()
-    return {"id": s.id, "status": s.status, "credited_cents": net, "transaction_id": tx_id}
+    return {"id": s.id, "status": s.status, "credited_cents": net, "transaction_id": tx_id,
+            "capped": capped, "daily_limit_cents": limit}
 
 
 @app.post("/admin/submissions/{submission_id}/approve")

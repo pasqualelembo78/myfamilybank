@@ -73,7 +73,7 @@ class MvcInfoActivity : BaseNavActivity() {
                 if (SessionManager.isAdmin()) {
                     adminBox.addView(UiKit.section(this, "Budget admin (test)"))
                     val c = UiKit.card(this,
-                        UiKit.row(this, "Saldo MVC admin", j.optString("admin_balance_mvc", "-")),
+                        UiKit.row(this, "Saldo MVC admin", j.optString("admin_balance_mvc", "-") + " (EUR: " + j.optString("admin_balance_eur", "-") + ")"),
                         UiKit.row(this, "Parental Control", if (j.optBoolean("parental_control_unlocked", false)) "✅ Sbloccato" else "🔒 Bloccato (100 MVC)")
                     )
                     c.addView(TextView(this).apply {
@@ -81,6 +81,12 @@ class MvcInfoActivity : BaseNavActivity() {
                         textSize = 12f; setTextColor(Color.parseColor(UiKit.TEXT_DIM)); setPadding(0, dp(8), 0, 0)
                     })
                     adminBox.addView(c)
+                    adminBox.addView(UiKit.section(this, "Limite giornaliero attività"))
+                    val limCard = UiKit.card(this,
+                        UiKit.row(this, "Limite giornaliero", j.optInt("daily_limit_mvc", 0).toString() + " MVC (" + j.optString("daily_earning_limit_eur", "-") + " EUR)"),
+                        UiKit.row(this, "Limite in EUR", j.optString("daily_earning_limit_eur", "-"))
+                    )
+                    adminBox.addView(limCard)
                 }
             }
         }
