@@ -19,7 +19,7 @@ from passlib.context import CryptContext
 from pydantic import BaseModel
 from sqlalchemy import (
     BigInteger, Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Text,
-    UniqueConstraint, create_engine, func, select,
+    UniqueConstraint, create_engine, delete, func, select,
 )
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
@@ -826,18 +826,48 @@ class DailyActivitiesIn(BaseModel):
     child_ids: list[int] = []
 
 
+class ActivityUpdateIn(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    reward_eur: float | None = None
+    reward_mvc: int | None = None
+    frequency: str | None = None
+    due_date: str | None = None
+    verification: str | None = None
+    child_ids: list[int] | None = None
+
+
 class GoalIn(BaseModel):
     child_id: int
     name: str
-    target_eur: float
+    target_eur: float | None = None
+    target_mvc: int | None = None
+
+
+class GoalUpdateIn(BaseModel):
+    child_id: int | None = None
+    name: str | None = None
+    target_eur: float | None = None
+    target_mvc: int | None = None
 
 
 class RewardIn(BaseModel):
     name: str
     description: str = ""
-    price_eur: float
+    price_eur: float | None = None
+    price_mvc: int | None = None
     available: int = 1
     allowed_child_id: int | None = None
+
+
+class RewardUpdateIn(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    price_eur: float | None = None
+    price_mvc: int | None = None
+    available: int | None = None
+    allowed_child_id: int | None = None
+    allowed_child_id_present: bool = False
 
 
 class MessageIn(BaseModel):
@@ -1326,6 +1356,68 @@ def create_activity(payload: ActivityIn, db: Session = Depends(get_db), auth: Au
     return {"id": a.id, "name": a.name, "reward_cents": a.reward_cents}
 
 
+@app.patch("/admin/activities/{activity_id}")
+def update_activity(activity_id: int, payload: ActivityUpdateIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    a = db.execute(
+        select(Activity).where(Activity.id == activity_id, Activity.family_id == auth.family_id)
+    ).scalar_one_or_none()
+    if a is None:
+        raise HTTPException(404, "Attività non trovata")
+
+    if payload.name is not None:
+        name = payload.name.strip()
+        if not name:
+            raise HTTPException(400, "Nome non valido")
+        a.name = name
+    if payload.description is not None:
+        a.description = payload.description
+    if payload.frequency is not None:
+        a.frequency = payload.frequency
+    if payload.due_date is not None:
+        a.due_date = payload.due_date or None
+    if payload.verification is not None:
+        if payload.verification not in ("nessuna", "foto_facoltativa", "foto_obbligatoria", "videochiamata", "manuale"):
+            raise HTTPException(400, "Verifica non valida")
+        a.verification = payload.verification
+
+    if payload.reward_mvc is not None or payload.reward_eur is not None:
+        reward = payload.reward_mvc if payload.reward_mvc is not None else cents(payload.reward_eur or 0)
+        if not reward or reward <= 0:
+            raise HTTPException(400, "Compenso non valido")
+        a.reward_cents = reward
+
+    if payload.child_ids is not None:
+        # Sostituisci le assegnazioni con il nuovo elenco (validato).
+        db.execute(delete(ActivityAssignment).where(ActivityAssignment.activity_id == a.id))
+        seen = set()
+        for cid in payload.child_ids:
+            if cid in seen:
+                continue
+            seen.add(cid)
+            child_in_family(db, auth.family_id, cid)
+            db.add(ActivityAssignment(family_id=auth.family_id, activity_id=a.id, child_id=cid))
+
+    audit(db, auth, "admin.activity.update", a.name)
+    db.commit()
+    return {"ok": True, "id": a.id, "name": a.name, "reward_cents": a.reward_cents}
+
+
+@app.delete("/admin/activities/{activity_id}")
+def delete_activity(activity_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    a = db.execute(
+        select(Activity).where(Activity.id == activity_id, Activity.family_id == auth.family_id)
+    ).scalar_one_or_none()
+    if a is None:
+        raise HTTPException(404, "Attività non trovata")
+    name = a.name
+    # Soft-delete: mantiene lo storico delle submission collegate.
+    a.active = False
+    db.execute(delete(ActivityAssignment).where(ActivityAssignment.activity_id == a.id))
+    audit(db, auth, "admin.activity.delete", name)
+    db.commit()
+    return {"ok": True}
+
+
 DAILY_ACTIVITY_TEMPLATES = [
     ("Rifare il letto", "Rifare il letto ogni mattina", 10),
     ("Riordinare la camera", "Riordinare la camera e sistemare gli oggetti", 20),
@@ -1554,7 +1646,7 @@ def rewards(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
 
 @app.post("/rewards", status_code=201)
 def create_reward(payload: RewardIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
-    price = cents(payload.price_eur)
+    price = payload.price_mvc if payload.price_mvc is not None else cents(payload.price_eur or 0)
     if price <= 0:
         raise HTTPException(400, "Prezzo non valido")
     if payload.allowed_child_id is not None:
@@ -1567,6 +1659,57 @@ def create_reward(payload: RewardIn, db: Session = Depends(get_db), auth: Auth =
     audit(db, auth, "admin.reward.create", r.name)
     db.commit()
     return {"id": r.id, "name": r.name, "price_cents": r.price_cents}
+
+
+@app.patch("/admin/rewards/{reward_id}")
+def update_reward(reward_id: int, payload: RewardUpdateIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    r = db.execute(
+        select(Reward).where(Reward.id == reward_id, Reward.family_id == auth.family_id)
+    ).scalar_one_or_none()
+    if r is None:
+        raise HTTPException(404, "Premio non trovato")
+
+    if payload.name is not None:
+        name = payload.name.strip()
+        if not name:
+            raise HTTPException(400, "Nome non valido")
+        r.name = name
+    if payload.description is not None:
+        r.description = payload.description
+    if payload.available is not None:
+        if payload.available < 0:
+            raise HTTPException(400, "Disponibilità non valida")
+        r.available = payload.available
+    if payload.price_mvc is not None or payload.price_eur is not None:
+        price = payload.price_mvc if payload.price_mvc is not None else cents(payload.price_eur or 0)
+        if not price or price <= 0:
+            raise HTTPException(400, "Prezzo non valido")
+        r.price_cents = price
+    if payload.allowed_child_id_present:
+        if payload.allowed_child_id is None:
+            r.allowed_child_id = None
+        else:
+            child_in_family(db, auth.family_id, payload.allowed_child_id)
+            r.allowed_child_id = payload.allowed_child_id
+
+    audit(db, auth, "admin.reward.update", r.name)
+    db.commit()
+    return {"ok": True, "id": r.id, "name": r.name, "price_cents": r.price_cents}
+
+
+@app.delete("/admin/rewards/{reward_id}")
+def delete_reward(reward_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    r = db.execute(
+        select(Reward).where(Reward.id == reward_id, Reward.family_id == auth.family_id)
+    ).scalar_one_or_none()
+    if r is None:
+        raise HTTPException(404, "Premio non trovato")
+    name = r.name
+    # Soft-delete: mantiene lo storico delle redemption collegate.
+    r.active = False
+    audit(db, auth, "admin.reward.delete", name)
+    db.commit()
+    return {"ok": True}
 
 
 @app.post("/redemptions", status_code=201)
@@ -2588,13 +2731,58 @@ def savings_goals(db: Session = Depends(get_db), auth: Auth = Depends(current_au
 @app.post("/savings-goals", status_code=201)
 def create_goal(payload: GoalIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
     child = require_own_child(db, auth, payload.child_id)
-    target = cents(payload.target_eur)
+    target = payload.target_mvc if payload.target_mvc is not None else cents(payload.target_eur or 0)
     if target <= 0:
         raise HTTPException(400, "Obiettivo non valido")
     g = SavingsGoal(family_id=auth.family_id, child_id=child.id, name=payload.name.strip(), target_cents=target)
     db.add(g)
     db.commit()
     return {"id": g.id, "name": g.name, "target_cents": g.target_cents}
+
+
+@app.patch("/savings-goals/{goal_id}")
+def update_goal(goal_id: int, payload: GoalUpdateIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    g = db.execute(
+        select(SavingsGoal).where(SavingsGoal.id == goal_id, SavingsGoal.family_id == auth.family_id)
+    ).scalar_one_or_none()
+    if g is None:
+        raise HTTPException(404, "Obiettivo non trovato")
+    if not auth.is_admin:
+        require_own_child(db, auth, g.child_id)
+
+    if payload.child_id is not None:
+        child = require_own_child(db, auth, payload.child_id)
+        g.child_id = child.id
+    if payload.name is not None:
+        name = payload.name.strip()
+        if not name:
+            raise HTTPException(400, "Nome non valido")
+        g.name = name
+    if payload.target_mvc is not None or payload.target_eur is not None:
+        target = payload.target_mvc if payload.target_mvc is not None else cents(payload.target_eur or 0)
+        if not target or target <= 0:
+            raise HTTPException(400, "Obiettivo non valido")
+        g.target_cents = target
+
+    audit(db, auth, "savings_goal.update", g.name)
+    db.commit()
+    return {"ok": True, "id": g.id, "name": g.name, "target_cents": g.target_cents}
+
+
+@app.delete("/savings-goals/{goal_id}")
+def delete_goal(goal_id: int, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    g = db.execute(
+        select(SavingsGoal).where(SavingsGoal.id == goal_id, SavingsGoal.family_id == auth.family_id)
+    ).scalar_one_or_none()
+    if g is None:
+        raise HTTPException(404, "Obiettivo non trovato")
+    if not auth.is_admin:
+        require_own_child(db, auth, g.child_id)
+    name = g.name
+    db.delete(g)
+    audit(db, auth, "savings_goal.delete", name)
+    db.commit()
+    return {"ok": True}
 
 
 @app.exception_handler(IntegrityError)

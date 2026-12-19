@@ -11,6 +11,7 @@ class GoalsActivity : BaseNavActivity() {
     private lateinit var list: LinearLayout
     private lateinit var status: TextView
     private val members = mutableListOf<JSONObject>()
+    private var headerViews = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -24,6 +25,7 @@ class GoalsActivity : BaseNavActivity() {
         }
         list.addView(status)
         list.addView(UiKit.button(this, "➕ Nuovo obiettivo", "#F57C00") { showCreate() })
+        headerViews = list.childCount
         setContentView(UiKit.scroll(this, list))
         load()
     }
@@ -34,7 +36,7 @@ class GoalsActivity : BaseNavActivity() {
             val gr = ApiClient.get(this, "/savings-goals")
             val mr = if (SessionManager.isAdmin()) ApiClient.get(this, "/family/members") else ApiClient.get(this, "/wallets")
             runOnUiThread {
-                while (list.childCount > (if (SessionManager.isAdmin()) 4 else 5)) list.removeViewAt(if (SessionManager.isAdmin()) 4 else 5)
+                while (list.childCount > headerViews) list.removeViewAt(headerViews)
                 if (SessionManager.isAdmin()) {
                     if (mr.ok) { members.clear(); val a = mr.arr(); for (i in 0 until a.length()) members.add(a.getJSONObject(i)) }
                 } else {
@@ -63,19 +65,39 @@ class GoalsActivity : BaseNavActivity() {
                     }
                     barBg.post { val w = (barBg.width * pct / 100); fill.layoutParams = FrameLayout.LayoutParams(if (w>0) w else 1, FrameLayout.LayoutParams.MATCH_PARENT); barBg.addView(fill) }
                     card.addView(barBg)
+                    val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    actions.addView(smallBtn("✏️ Modifica") { showEdit(g) })
+                    actions.addView(smallBtn("🗑️ Elimina") { confirmDeleteGoal(g.optInt("id"), g.optString("name")) })
+                    card.addView(actions)
                     list.addView(card)
                 }
             }
         }
     }
 
-    private fun showCreate() {
+    private fun smallBtn(label: String, onClick: () -> Unit) = TextView(this).apply {
+        text = label; textSize = 11f; setTextColor(Color.WHITE)
+        background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#332255")) }
+        setPadding(dp(8), dp(8), dp(8), dp(8))
+        val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f); lp.marginEnd = dp(4)
+        layoutParams = lp; isClickable = true; setOnClickListener { onClick() }
+    }
+
+    private fun showCreate() = showGoalDialog(null)
+
+    private fun showEdit(g: JSONObject) = showGoalDialog(g)
+
+    private fun showGoalDialog(g: JSONObject?) {
+        val editing = g != null
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
-        val name = EditText(this).apply { hint = "Nome obiettivo (es. Gioco nuovo)" }
-        val target = EditText(this).apply { hint = "Obiettivo MVC (es. 30.00)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL }
+        val name = EditText(this).apply { hint = "Nome obiettivo (es. Gioco nuovo)"; if (g != null) setText(g.optString("name")) }
+        val target = EditText(this).apply {
+            hint = "Obiettivo MVC (es. 3000)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            if (g != null) setText(g.optInt("target_cents", 0).toString())
+        }
         layout.addView(name); layout.addView(target)
 
-        var selectedChildId = SessionManager.childId(this)
+        var selectedChildId = if (editing) g!!.optInt("child_id", 0) else SessionManager.childId(this)
         if (SessionManager.isAdmin() && members.isNotEmpty()) {
             val names = members.map { it.optString("name") }.toTypedArray()
             val spinner = Spinner(this)
@@ -84,6 +106,8 @@ class GoalsActivity : BaseNavActivity() {
                 override fun onItemSelected(p: AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) { selectedChildId = members[pos].optInt("id") }
                 override fun onNothingSelected(p: AdapterView<*>?) {}
             }
+            val initial = members.indexOfFirst { it.optInt("id") == selectedChildId }
+            if (initial >= 0) spinner.setSelection(initial)
             layout.addView(TextView(this).apply { text = "Per:" }); layout.addView(spinner)
         } else if (!SessionManager.isAdmin() && selectedChildId <= 0) {
             status.text = "Profilo figlio non collegato. Esci e rientra."
@@ -91,16 +115,38 @@ class GoalsActivity : BaseNavActivity() {
             return
         }
 
-        android.app.AlertDialog.Builder(this).setTitle("Nuovo obiettivo").setView(layout)
-            .setPositiveButton("Crea") { _, _ ->
-                val eur = target.text.toString().replace(",", ".").toDoubleOrNull()
-                if (name.text.isBlank() || eur == null || eur <= 0) { toast("Dati non validi"); return@setPositiveButton }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(if (editing) "Modifica obiettivo" else "Nuovo obiettivo")
+            .setView(layout)
+            .setPositiveButton(if (editing) "Salva" else "Crea") { _, _ ->
+                val mvc = target.text.toString().toIntOrNull()
+                if (name.text.isBlank() || mvc == null || mvc <= 0) { toast("Dati non validi"); return@setPositiveButton }
                 if (selectedChildId <= 0) { toast("Nessun profilo figlio selezionato"); return@setPositiveButton }
-                val p = JSONObject().put("child_id", selectedChildId).put("name", name.text.toString().trim()).put("target_eur", eur)
-                doAsync({ ApiClient.postJson(this, "/savings-goals", p) }) { r ->
-                    runOnUiThread { toast(if (r.ok) "Obiettivo creato" else r.message()); if (r.ok) load() }
+                val p = JSONObject().put("name", name.text.toString().trim()).put("target_mvc", mvc)
+                if (SessionManager.isAdmin()) p.put("child_id", selectedChildId)
+                if (editing) {
+                    doAsync({ ApiClient.patchJson(this, "/savings-goals/${g!!.optInt("id")}", p) }) { r ->
+                        runOnUiThread { toast(if (r.ok) "Obiettivo aggiornato" else r.message()); if (r.ok) load() }
+                    }
+                } else {
+                    p.put("child_id", selectedChildId)
+                    doAsync({ ApiClient.postJson(this, "/savings-goals", p) }) { r ->
+                        runOnUiThread { toast(if (r.ok) "Obiettivo creato" else r.message()); if (r.ok) load() }
+                    }
                 }
             }.setNegativeButton("Annulla", null).show()
+    }
+
+    private fun confirmDeleteGoal(id: Int, name: String) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Elimina $name?")
+            .setMessage("L'obiettivo verrà rimosso. Il saldo del portafoglio non cambia.")
+            .setPositiveButton("Elimina") { _, _ ->
+                doAsync({ ApiClient.delete(this, "/savings-goals/$id") }) { r ->
+                    toast(if (r.ok) "Obiettivo eliminato" else r.message()); if (r.ok) load()
+                }
+            }
+            .setNegativeButton("Annulla", null).show()
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()

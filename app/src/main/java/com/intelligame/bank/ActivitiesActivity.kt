@@ -16,6 +16,7 @@ class ActivitiesActivity : BaseNavActivity() {
     private lateinit var list: LinearLayout
     private lateinit var status: TextView
     private val members = mutableListOf<JSONObject>()
+    private var headerViews = 0
     private var pendingPhotoActivityId: Int = -1
     private var pendingPhotoNote: String = ""
     private val verificationValues = arrayOf("nessuna", "foto_facoltativa", "foto_obbligatoria", "videochiamata", "manuale")
@@ -34,6 +35,7 @@ class ActivitiesActivity : BaseNavActivity() {
             list.addView(UiKit.button(this, "⭐ Crea attività giornaliere standard", "#FFD700") { showDailyPack() })
             list.addView(UiKit.button(this, "➕ Nuova attività", "#00897B") { showCreate() })
         }
+        headerViews = list.childCount
         setContentView(UiKit.scroll(this, list))
         load()
     }
@@ -44,7 +46,7 @@ class ActivitiesActivity : BaseNavActivity() {
             val ar = ApiClient.get(this, "/activities")
             val mr = if (SessionManager.isAdmin()) ApiClient.get(this, "/family/members") else null
             runOnUiThread {
-                while (list.childCount > (if (SessionManager.isAdmin()) 4 else 3)) list.removeViewAt(if (SessionManager.isAdmin()) 4 else 3)
+                while (list.childCount > headerViews) list.removeViewAt(headerViews)
                 if (mr != null && mr.ok) { members.clear(); val a = mr.arr(); for (i in 0 until a.length()) members.add(a.getJSONObject(i)) }
                 if (!ar.ok) { status.text = "Errore: ${ar.message()}"; return@runOnUiThread }
                 val arr = ar.arr()
@@ -55,10 +57,14 @@ class ActivitiesActivity : BaseNavActivity() {
                         UiKit.row(this, a.optString("name"), SessionManager.fmtMvc(a.optInt("reward_cents", 0))),
                         UiKit.row(this, "Frequenza", a.optString("frequency", "")),
                         UiKit.row(this, "Verifica", verificationLabel(a.optString("verification", "foto_facoltativa"))),
-                        UiKit.row(this, "Descrizione", a.optString("description", "-"))
+                        UiKit.row(this, "Descrizione", a.optString("description", "-")),
+                        UiKit.row(this, "Assegnata a", "${a.optJSONArray("child_ids")?.length() ?: 0} figli")
                     )
                     if (SessionManager.isAdmin()) {
-                        card.addView(UiKit.button(this, "👥 Assegnata a ${a.optJSONArray("child_ids")?.length() ?: 0} figli", "#455A64") {})
+                        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                        actions.addView(smallBtn("✏️ Modifica") { showEdit(a) })
+                        actions.addView(smallBtn("🗑️ Elimina") { confirmDeleteActivity(a.optInt("id"), a.optString("name")) })
+                        card.addView(actions)
                     } else {
                         card.addView(UiKit.button(this, "✅ Ho completato", "#00A86B") { showSubmit(a) })
                     }
@@ -66,6 +72,14 @@ class ActivitiesActivity : BaseNavActivity() {
                 }
             }
         }
+    }
+
+    private fun smallBtn(label: String, onClick: () -> Unit) = TextView(this).apply {
+        text = label; textSize = 11f; setTextColor(Color.WHITE)
+        background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#332255")) }
+        setPadding(dp(8), dp(8), dp(8), dp(8))
+        val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f); lp.marginEnd = dp(4)
+        layoutParams = lp; isClickable = true; setOnClickListener { onClick() }
     }
 
     private fun showDailyPack() {
@@ -93,39 +107,84 @@ class ActivitiesActivity : BaseNavActivity() {
             }.setNegativeButton("Annulla", null).show()
     }
 
-    private fun showCreate() {
+    private fun showCreate() = showActivityDialog(null)
+
+    private fun showEdit(a: JSONObject) = showActivityDialog(a)
+
+    private fun showActivityDialog(a: JSONObject?) {
+        val editing = a != null
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
-        val name = EditText(this).apply { hint = "Nome attività (es. Rifare il letto)" }
-        val desc = EditText(this).apply { hint = "Descrizione" }
-        val reward = EditText(this).apply { hint = "Compenso MVC (es. 10)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER }
-        val freq = EditText(this).apply { hint = "Frequenza (giornaliera/settimanale/una_tantum)"; setText("giornaliera") }
+        val name = EditText(this).apply { hint = "Nome attività (es. Rifare il letto)"; if (a != null) setText(a.optString("name")) }
+        val desc = EditText(this).apply { hint = "Descrizione"; if (a != null) setText(a.optString("description")) }
+        val reward = EditText(this).apply {
+            hint = "Compenso MVC (es. 10)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            if (a != null) setText(a.optInt("reward_cents", 0).toString())
+        }
+        val freq = EditText(this).apply {
+            hint = "Frequenza (giornaliera/settimanale/una_tantum)"
+            setText(a?.optString("frequency", "giornaliera") ?: "giornaliera")
+        }
         val verification = Spinner(this)
         verification.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, verificationLabels).apply {
             setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         }
+        if (a != null) {
+            val idx = verificationValues.indexOf(a.optString("verification", "foto_facoltativa"))
+            verification.setSelection(if (idx >= 0) idx else 1)
+        }
         layout.addView(name); layout.addView(desc); layout.addView(reward); layout.addView(freq)
         layout.addView(TextView(this).apply { text = "Tipo di verifica"; setPadding(0, dp(8), 0, dp(2)) })
         layout.addView(verification)
+
+        val assigned = mutableSetOf<Int>()
+        if (a != null) {
+            val ids = a.optJSONArray("child_ids")
+            if (ids != null) for (i in 0 until ids.length()) assigned.add(ids.optInt(i))
+        }
         val checks = mutableListOf<CheckBox>()
         if (members.isNotEmpty()) {
             layout.addView(TextView(this).apply { text = "Assegna a:"; setPadding(0, dp(8), 0, dp(4)) })
             for (m in members) {
-                val cb = CheckBox(this).apply { text = m.optString("name"); tag = m.optInt("id"); isChecked = true }
+                val cid = m.optInt("id")
+                val cb = CheckBox(this).apply {
+                    text = m.optString("name"); tag = cid
+                    isChecked = if (editing) assigned.contains(cid) else true
+                }
                 checks.add(cb); layout.addView(cb)
             }
         }
-        android.app.AlertDialog.Builder(this).setTitle("Nuova attività").setView(layout)
-            .setPositiveButton("Crea") { _, _ ->
+        android.app.AlertDialog.Builder(this)
+            .setTitle(if (editing) "Modifica attività" else "Nuova attività")
+            .setView(layout)
+            .setPositiveButton(if (editing) "Salva" else "Crea") { _, _ ->
                 val mvc = reward.text.toString().toIntOrNull()
                 if (name.text.isBlank() || mvc == null || mvc <= 0) { toast("Nome e compenso validi obbligatori"); return@setPositiveButton }
                 val ids = org.json.JSONArray(); checks.filter { it.isChecked }.forEach { ids.put(it.tag as Int) }
                 val p = JSONObject().put("name", name.text.toString().trim()).put("description", desc.text.toString().trim())
                     .put("reward_mvc", mvc).put("frequency", freq.text.toString().trim().ifBlank { "giornaliera" })
                     .put("verification", verificationValues.getOrElse(verification.selectedItemPosition) { 1 }).put("child_ids", ids)
-                doAsync({ ApiClient.postJson(this, "/admin/activities", p) }) { r ->
-                    toast(if (r.ok) "Attività creata" else r.message()); if (r.ok) load()
+                if (editing) {
+                    doAsync({ ApiClient.patchJson(this, "/admin/activities/${a!!.optInt("id")}", p) }) { r ->
+                        toast(if (r.ok) "Attività aggiornata" else r.message()); if (r.ok) load()
+                    }
+                } else {
+                    doAsync({ ApiClient.postJson(this, "/admin/activities", p) }) { r ->
+                        toast(if (r.ok) "Attività creata" else r.message()); if (r.ok) load()
+                    }
                 }
             }.setNegativeButton("Annulla", null).show()
+    }
+
+    private fun confirmDeleteActivity(id: Int, name: String) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Elimina $name?")
+            .setMessage("L'attività non sarà più visibile. Lo storico delle richieste già inviate viene mantenuto.")
+            .setPositiveButton("Elimina") { _, _ ->
+                doAsync({ ApiClient.delete(this, "/admin/activities/$id") }) { r ->
+                    toast(if (r.ok) "Attività eliminata" else r.message()); if (r.ok) load()
+                }
+            }
+            .setNegativeButton("Annulla", null).show()
     }
 
     private fun showSubmit(a: JSONObject) {
