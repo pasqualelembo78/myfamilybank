@@ -156,10 +156,44 @@ EOF
     echo ">> Keystore generato (password salvate in $PROPS, chmod 600)."
 }
 
+ensure_firebase_configs() {
+    local USER_GS="$ROOT_DIR/app/src/user/google-services.json"
+    local ADMIN_GS="$ROOT_DIR/app/src/admin/google-services.json"
+    local missing=0
+
+    if [ ! -f "$USER_GS" ]; then
+        echo "!! Manca Firebase config User: $USER_GS" >&2
+        missing=1
+    fi
+    if [ ! -f "$ADMIN_GS" ]; then
+        echo "!! Manca Firebase config Admin: $ADMIN_GS" >&2
+        missing=1
+    fi
+
+    if [ "$missing" -ne 0 ]; then
+        cat >&2 <<'EOF'
+!! Configurazione Firebase mancante.
+   Scarica i file google-services.json da Firebase Console:
+   1) Apri https://console.firebase.google.com/ > progetto "my-familybank"
+   2) Impostazioni progetto (icona ingranaggio) > Le tue app
+   3) Per l'app Android "com.intelligame.bank" (user) scarica google-services.json
+      e salvalo in: app/src/user/google-services.json
+   4) Per l'app Android "com.intelligame.bank.admin" (admin) scarica google-services.json
+      e salvalo in: app/src/admin/google-services.json
+   5) Verifica permessi leggibili dal processo di build, poi rilancia ./build.sh
+   Nota: non committare mai credenziali private; google-services.json è già in .gitignore.
+EOF
+        exit 1
+    fi
+
+    echo ">> Firebase config presenti: user + admin google-services.json"
+}
+
 build_apks() {
     local USER_SRC="$ROOT_DIR/app/build/outputs/apk/user/release/app-user-release.apk"
     local ADMIN_SRC="$ROOT_DIR/app/build/outputs/apk/admin/release/app-admin-release.apk"
 
+    ensure_firebase_configs
     prepare_keystore
     chmod +x "$ROOT_DIR/gradlew"
 
