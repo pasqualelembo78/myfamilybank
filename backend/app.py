@@ -1011,12 +1011,71 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
     }
 
 
+def _family_settings(fam: Family) -> dict:
+    try:
+        data = json.loads(fam.settings_json or "{}")
+        if not isinstance(data, dict):
+            data = {}
+    except Exception:
+        data = {}
+    # Default per app di test: 100 MVC disponibili per sblocchi admin.
+    data.setdefault("admin_mvc_cents", 100)
+    data.setdefault("parental_control_unlocked", False)
+    return data
+
+
+def _save_family_settings(fam: Family, data: dict):
+    fam.settings_json = json.dumps(data, ensure_ascii=False)
+
+
 @app.get("/families/current")
 def current_family(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
     fam = db.get(Family, auth.family_id)
     if fam is None:
         raise HTTPException(404, "Famiglia non trovata")
     return {"id": fam.id, "name": fam.name, "settings": fam.settings_json, "created_at": fam.created_at}
+
+
+@app.get("/mvc/info")
+def mvc_info(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    fam = db.get(Family, auth.family_id)
+    if fam is None:
+        raise HTTPException(404, "Famiglia non trovata")
+    s = _family_settings(fam)
+    return {
+        "name": "Mevacoin",
+        "symbol": "MVC",
+        "rate": {"mvc": 100, "eur": 1.0},
+        "rate_label": "1 EUR = 100 MVC",
+        "description": "MVC (Mevacoin) è la moneta virtuale di MyFamilyBank. I bambini guadagnano MVC completando attività e possono spenderli per premi o obiettivi.",
+        "admin_balance_cents": int(s.get("admin_mvc_cents", 100)) if auth.is_admin else None,
+        "admin_balance_mvc": fmt_mvc(int(s.get("admin_mvc_cents", 100))) if auth.is_admin else None,
+        "parental_control_unlocked": bool(s.get("parental_control_unlocked", False)),
+        "parental_control_unlock_cost_cents": 100,
+        "parental_control_unlock_cost_mvc": "100 MVC",
+    }
+
+
+@app.post("/admin/mvc/unlock-parental-control")
+def unlock_parental_control(db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    fam = db.get(Family, auth.family_id)
+    if fam is None:
+        raise HTTPException(404, "Famiglia non trovata")
+    s = _family_settings(fam)
+    if bool(s.get("parental_control_unlocked", False)):
+        return {"ok": True, "already_unlocked": True, "admin_balance_cents": int(s.get("admin_mvc_cents", 0)),
+                "admin_balance_mvc": fmt_mvc(int(s.get("admin_mvc_cents", 0))), "parental_control_unlocked": True}
+    cost = 100
+    bal = int(s.get("admin_mvc_cents", 100))
+    if bal < cost:
+        raise HTTPException(400, f"Saldo MVC insufficiente: servono {cost} MVC")
+    s["admin_mvc_cents"] = bal - cost
+    s["parental_control_unlocked"] = True
+    _save_family_settings(fam, s)
+    audit(db, auth, "admin.mvc.unlock_parental_control", "Parental Control", {"cost_mvc": cost, "balance_mvc": s["admin_mvc_cents"]})
+    db.commit()
+    return {"ok": True, "already_unlocked": False, "admin_balance_cents": s["admin_mvc_cents"],
+            "admin_balance_mvc": fmt_mvc(s["admin_mvc_cents"]), "parental_control_unlocked": True}
 
 
 def serialize_child(db: Session, c: Child) -> dict:

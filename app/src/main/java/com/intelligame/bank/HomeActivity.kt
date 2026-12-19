@@ -142,7 +142,7 @@ class HomeActivity : BaseNavActivity() {
             startActivity(Intent(this, if (admin) ParentalControlActivity::class.java else DeviceStatusActivity::class.java))
         })
         quickRow2.addView(spacerH(dp(6)))
-        quickRow2.addView(quickChip("🏦", "Home", "#00BCD4") { refresh() })
+        quickRow2.addView(quickChip("🪙", "MVC", "#FFD700") { startActivity(Intent(this, MvcInfoActivity::class.java)) })
         contentRoot.addView(quickRow2)
 
         val quickRow3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, -2).also { it.bottomMargin = dp(8) } }

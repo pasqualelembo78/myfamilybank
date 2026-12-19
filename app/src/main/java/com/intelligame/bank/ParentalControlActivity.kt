@@ -33,6 +33,61 @@ class ParentalControlActivity : BaseNavActivity() {
         root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         status = TextView(this).apply { setTextColor(Color.parseColor(UiKit.TEXT_DIM)); textSize = 12f }
         root.addView(UiKit.title(this, "Controllo parentale", "🛡️"))
+        root.addView(status)
+        setContentView(UiKit.scroll(this, root))
+        checkUnlock()
+    }
+
+    private fun checkUnlock() {
+        status.text = "Verifica accesso..."
+        doAsync({ ApiClient.get(this, "/mvc/info") }) { r ->
+            if (!r.ok) { status.text = "Errore: ${r.message()}"; return@doAsync }
+            val unlocked = r.json().optBoolean("parental_control_unlocked", false)
+            val bal = r.json().optInt("admin_balance_cents", 0)
+            if (!SessionManager.isAdmin() || unlocked) {
+                showParentalUi()
+            } else {
+                showLockedUi(bal)
+            }
+        }
+    }
+
+    private fun showLockedUi(balanceCents: Int) {
+        root.removeAllViews()
+        root.addView(UiKit.title(this, "Controllo parentale", "🛡️"))
+        root.addView(UiKit.subtitle(this, "Sezione Premium (test)"))
+        val card = UiKit.card(this,
+            UiKit.row(this, "Stato", "🔒 Bloccato"),
+            UiKit.row(this, "Costo sblocco", "100 MVC"),
+            UiKit.row(this, "Il tuo saldo MVC", SessionManager.fmtMvc(balanceCents))
+        )
+        card.addView(TextView(this).apply {
+            text = "Il Controllo Parentale è una sezione premium. In questa versione di test puoi sbloccarla usando il budget MVC già disponibile.\n\nIn futuro il budget iniziale potrà essere 0 e lo sblocco potrà avvenire pagando o completando attività."
+            textSize = 13f; setTextColor(Color.parseColor(UiKit.TEXT_DIM)); setPadding(0, dp(8), 0, dp(8))
+        })
+        root.addView(card)
+        root.addView(UiKit.button(this, "🔓 Sblocca con 100 MVC", "#2E7D32") { unlockParentalControl() })
+        root.addView(UiKit.button(this, "Cos'è MVC?", "#455A64") {
+            startActivity(Intent(this, MvcInfoActivity::class.java))
+        })
+    }
+
+    private fun unlockParentalControl() {
+        doAsync({ ApiClient.postJson(this, "/admin/mvc/unlock-parental-control", JSONObject()) }) { r ->
+            if (r.ok) {
+                Toast.makeText(this, "Parental Control sbloccato!", Toast.LENGTH_SHORT).show()
+                showParentalUi()
+            } else {
+                Toast.makeText(this, r.message(), Toast.LENGTH_LONG).show()
+                checkUnlock()
+            }
+        }
+    }
+
+    private fun showParentalUi() {
+        root.removeAllViews()
+        status = TextView(this).apply { setTextColor(Color.parseColor(UiKit.TEXT_DIM)); textSize = 12f }
+        root.addView(UiKit.title(this, "Controllo parentale", "🛡️"))
         root.addView(UiKit.subtitle(this, "Verifiche live con consenso esplicito. Nessun ascolto nascosto e nessuna registrazione."))
         root.addView(status)
 
@@ -75,7 +130,6 @@ class ParentalControlActivity : BaseNavActivity() {
         root.addView(UiKit.section(this, "Uso app (dichiarato dal dispositivo)"))
         root.addView(UiKit.card(this, usageBox!!))
 
-        setContentView(UiKit.scroll(this, root))
         loadChildren(spinner)
     }
 

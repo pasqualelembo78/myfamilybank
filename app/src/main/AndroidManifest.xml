@@ -53,6 +53,7 @@
         <activity android:name=".SettingsActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".HelpActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".ParentalControlActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".MvcInfoActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".DeviceStatusActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".CallConsentActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".LocationTrackingActivity" android:exported="false" android:screenOrientation="portrait" />
