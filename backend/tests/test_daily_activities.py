@@ -29,3 +29,25 @@ def test_daily_pack_creates_expected_mvc_activities(client):
     assert again.status_code == 201
     assert again.json()["created"] == []
     assert len(again.json()["existing"]) == 7
+
+
+def test_daily_pack_assigns_later_child(client):
+    admin, _, child_id = register_family(client, "admin-daily-later@test.local")
+    first = client.post("/admin/activities/daily-pack", headers=auth(admin), json={"child_ids": [child_id]})
+    assert first.status_code == 201, first.text
+
+    # Nuovo figlio creato dopo il pacchetto
+    r = client.post("/family/members", headers=auth(admin), json={
+        "name": "Secondo", "username": "secondo", "pin": "1234",
+    })
+    assert r.status_code == 201, r.text
+    child2 = r.json()["id"]
+
+    again = client.post("/admin/activities/daily-pack", headers=auth(admin), json={"child_ids": [child_id, child2]})
+    assert again.status_code == 201, again.text
+    assert again.json()["created"] == []
+    assert len(again.json()["newly_assigned"]) == 7
+
+    for a in client.get("/activities", headers=auth(admin)).json():
+        assert child_id in a["child_ids"]
+        assert child2 in a["child_ids"]

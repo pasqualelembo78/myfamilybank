@@ -1431,18 +1431,30 @@ DAILY_ACTIVITY_TEMPLATES = [
 
 @app.post("/admin/activities/daily-pack", status_code=201)
 def create_daily_pack(payload: DailyActivitiesIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
-    """Crea il pacchetto di attività giornaliere standard (solo se non già presenti)."""
+    """Crea il pacchetto di attività giornaliere standard e assegna i figli mancanti."""
     created = []
     existing = []
+    newly_assigned = []
     names = [x[0] for x in DAILY_ACTIVITY_TEMPLATES]
     rows = db.execute(
         select(Activity).where(Activity.family_id == auth.family_id, Activity.name.in_(names))
     ).scalars().all()
-    already = {a.name for a in rows}
+    by_name = {a.name: a for a in rows}
 
     for name, desc, reward in DAILY_ACTIVITY_TEMPLATES:
-        if name in already:
+        if name in by_name:
             existing.append(name)
+            a = by_name[name]
+            current = set(db.execute(
+                select(ActivityAssignment.child_id).where(ActivityAssignment.activity_id == a.id)
+            ).scalars().all())
+            # Un figlio aggiunto dopo la creazione del pacchetto riceve le stesse attività.
+            for cid in payload.child_ids:
+                if cid in current:
+                    continue
+                child_in_family(db, auth.family_id, cid)
+                db.add(ActivityAssignment(family_id=auth.family_id, activity_id=a.id, child_id=cid))
+                newly_assigned.append({"activity": name, "child_id": cid})
             continue
         a = Activity(
             family_id=auth.family_id, name=name, description=desc,
@@ -1458,8 +1470,11 @@ def create_daily_pack(payload: DailyActivitiesIn, db: Session = Depends(get_db),
         audit(db, auth, "admin.activity.create_daily", name, {"reward_mvc": reward})
 
     db.commit()
+    msg = f"Create {len(created)} attività, {len(existing)} già presenti"
+    if newly_assigned:
+        msg += f", {len(newly_assigned)} assegnazioni aggiunte"
     return {"ok": True, "created": created, "existing": existing,
-            "message": f"Create {len(created)} attività, {len(existing)} già presenti"}
+            "newly_assigned": newly_assigned, "message": msg}
 
 
 def _save_upload(photo: UploadFile | None, max_bytes: int = 5 * 1024 * 1024) -> str | None:
