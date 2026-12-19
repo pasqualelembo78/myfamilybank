@@ -40,7 +40,7 @@ class RewardsActivity : BaseNavActivity() {
                 for (i in 0 until arr.length()) {
                     val r = arr.getJSONObject(i)
                     val card = UiKit.card(this,
-                        UiKit.row(this, "🎁 ${r.optString("name")}", SessionManager.fmtEuro(r.optInt("price_cents", 0))),
+                        UiKit.row(this, "🎁 ${r.optString("name")}", SessionManager.fmtMvc(r.optInt("price_cents", 0))),
                         UiKit.row(this, "Descrizione", r.optString("description", "-")),
                         UiKit.row(this, "Disponibilità", r.optInt("available", 0).toString())
                     )
@@ -57,7 +57,7 @@ class RewardsActivity : BaseNavActivity() {
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
         val name = EditText(this).apply { hint = "Nome premio" }
         val desc = EditText(this).apply { hint = "Descrizione" }
-        val price = EditText(this).apply { hint = "Prezzo euro (es. 5.00)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL }
+        val price = EditText(this).apply { hint = "Prezzo MVC (es. 5.00)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL }
         val avail = EditText(this).apply { hint = "Disponibilità (numero)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER; setText("10") }
         layout.addView(name); layout.addView(desc); layout.addView(price); layout.addView(avail)
         android.app.AlertDialog.Builder(this).setTitle("Nuovo premio").setView(layout)

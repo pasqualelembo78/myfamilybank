@@ -60,5 +60,5 @@ object SessionManager {
         prefs(c).edit().clear().putString(KEY_BASE_URL, base).apply()
     }
 
-    fun fmtEuro(cents: Int): String = String.format(java.util.Locale.ITALY, "%.2f €", cents / 100.0)
+    fun fmtMvc(cents: Int): String = String.format(java.util.Locale.ITALY, "%.2f MVC", cents / 100.0)
 }

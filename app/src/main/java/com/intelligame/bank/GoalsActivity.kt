@@ -45,14 +45,14 @@ class GoalsActivity : BaseNavActivity() {
                 }
                 if (!gr.ok) { status.text = "Errore: ${gr.message()}"; return@runOnUiThread }
                 val arr = gr.arr()
-                val balInfo = (status.tag as? Int)?.let { " · saldo ${SessionManager.fmtEuro(it)}" } ?: ""
+                val balInfo = (status.tag as? Int)?.let { " · saldo ${SessionManager.fmtMvc(it)}" } ?: ""
                 status.text = if (arr.length() == 0) "Nessun obiettivo. Creane uno!" + balInfo else "${arr.length()} obiettivi" + balInfo
                 for (i in 0 until arr.length()) {
                     val g = arr.getJSONObject(i)
                     val pct = g.optInt("percent", 0)
                     val card = UiKit.card(this,
                         UiKit.row(this, "🎯 ${g.optString("name")}", "$pct%"),
-                        UiKit.row(this, "Raggiunto", "${SessionManager.fmtEuro(g.optInt("current_cents",0))} / ${SessionManager.fmtEuro(g.optInt("target_cents",0))}")
+                        UiKit.row(this, "Raggiunto", "${SessionManager.fmtMvc(g.optInt("current_cents",0))} / ${SessionManager.fmtMvc(g.optInt("target_cents",0))}")
                     )
                     val barBg = FrameLayout(this).apply {
                         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(10)).apply { topMargin = dp(8) }
@@ -72,7 +72,7 @@ class GoalsActivity : BaseNavActivity() {
     private fun showCreate() {
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
         val name = EditText(this).apply { hint = "Nome obiettivo (es. Gioco nuovo)" }
-        val target = EditText(this).apply { hint = "Importo obiettivo euro (es. 30.00)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL }
+        val target = EditText(this).apply { hint = "Obiettivo MVC (es. 30.00)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL }
         layout.addView(name); layout.addView(target)
 
         var selectedChildId = SessionManager.childId(this)

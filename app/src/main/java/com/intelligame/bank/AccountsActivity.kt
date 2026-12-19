@@ -49,8 +49,8 @@ class AccountsActivity : BaseNavActivity() {
                     val withh = w.optInt("withholding_cents", 0)
                     val card = UiKit.card(this,
                         UiKit.row(this, "Titolare", name),
-                        UiKit.row(this, "Saldo disponibile", SessionManager.fmtEuro(bal)),
-                        UiKit.row(this, "Trattenute future", SessionManager.fmtEuro(withh)),
+                        UiKit.row(this, "Saldo disponibile", SessionManager.fmtMvc(bal)),
+                        UiKit.row(this, "Trattenute future", SessionManager.fmtMvc(withh)),
                         UiKit.row(this, "Stato", "Attivo")
                     )
                     if (SessionManager.isAdmin()) {
@@ -69,7 +69,7 @@ class AccountsActivity : BaseNavActivity() {
                         val amt = m.optInt("amount_cents", 0)
                         val sign = if (amt >= 0) "+" else "-"
                         container.addView(UiKit.card(this,
-                            UiKit.row(this, m.optString("reason", "Movimento"), "$sign${SessionManager.fmtEuro(kotlin.math.abs(amt))}"),
+                            UiKit.row(this, m.optString("reason", "Movimento"), "$sign${SessionManager.fmtMvc(kotlin.math.abs(amt))}"),
                             UiKit.row(this, "Data", m.optString("date", ""))
                         ))
                     }

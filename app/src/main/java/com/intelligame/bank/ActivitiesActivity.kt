@@ -49,7 +49,7 @@ class ActivitiesActivity : BaseNavActivity() {
                 for (i in 0 until arr.length()) {
                     val a = arr.getJSONObject(i)
                     val card = UiKit.card(this,
-                        UiKit.row(this, a.optString("name"), SessionManager.fmtEuro(a.optInt("reward_cents", 0))),
+                        UiKit.row(this, a.optString("name"), SessionManager.fmtMvc(a.optInt("reward_cents", 0))),
                         UiKit.row(this, "Frequenza", a.optString("frequency", "")),
                         UiKit.row(this, "Verifica", verificationLabel(a.optString("verification", "foto_facoltativa"))),
                         UiKit.row(this, "Descrizione", a.optString("description", "-"))
@@ -69,7 +69,7 @@ class ActivitiesActivity : BaseNavActivity() {
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
         val name = EditText(this).apply { hint = "Nome attività (es. Rifare il letto)" }
         val desc = EditText(this).apply { hint = "Descrizione" }
-        val reward = EditText(this).apply { hint = "Compenso euro (es. 1.00)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL }
+        val reward = EditText(this).apply { hint = "Compenso MVC (es. 1.00)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL }
         val freq = EditText(this).apply { hint = "Frequenza (giornaliera/settimanale/una_tantum)"; setText("giornaliera") }
         val verification = Spinner(this)
         verification.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, verificationLabels).apply {

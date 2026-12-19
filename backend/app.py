@@ -482,7 +482,7 @@ def cents(value: float | int | str) -> int:
     return int((Decimal(str(value)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
-def euro(c: int) -> str:
+def fmt_mvc(c: int) -> str:
     return f"{c / 100:.2f}"
 
 
@@ -1027,7 +1027,7 @@ def serialize_child(db: Session, c: Child) -> dict:
         "username": user.username if user else None,
         "wallet_id": w.id,
         "balance_cents": balance_of(db, w.id),
-        "balance_eur": euro(balance_of(db, w.id)),
+        "balance_eur": fmt_mvc(balance_of(db, w.id)),
         "withholding_cents": w.withholding_cents,
     }
 
@@ -1127,7 +1127,7 @@ def wallets(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
     return [{
         "id": w.id, "child_id": w.child_id,
         "balance_cents": balance_of(db, w.id),
-        "balance_eur": euro(balance_of(db, w.id)),
+        "balance_eur": fmt_mvc(balance_of(db, w.id)),
         "withholding_cents": w.withholding_cents,
     } for w in rows]
 
@@ -1142,7 +1142,7 @@ def wallet_detail(wallet_id: int, db: Session = Depends(get_db), auth: Auth = De
     bal = balance_of(db, w.id)
     return {
         "id": w.id, "child_id": w.child_id, "balance_cents": bal,
-        "balance_eur": euro(bal), "withholding_cents": w.withholding_cents,
+        "balance_eur": fmt_mvc(bal), "withholding_cents": w.withholding_cents,
     }
 
 
@@ -1161,7 +1161,7 @@ def transactions(child_id: int | None = None, limit: int = 100,
     rows = db.execute(stmt).scalars().all()
     return [{
         "id": t.id, "child_id": t.child_id, "amount_cents": t.amount_cents,
-        "amount_eur": euro(abs(t.amount_cents)), "sign": "-" if t.amount_cents < 0 else "+",
+        "amount_eur": fmt_mvc(abs(t.amount_cents)), "sign": "-" if t.amount_cents < 0 else "+",
         "kind": t.kind, "reason": t.reason,
         "date": t.created_at.strftime("%d/%m/%Y %H:%M"),
     } for t in rows]
@@ -1234,7 +1234,7 @@ def activities(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)
                 continue
         result.append({
             "id": a.id, "name": a.name, "description": a.description,
-            "reward_cents": a.reward_cents, "reward_eur": euro(a.reward_cents),
+            "reward_cents": a.reward_cents, "reward_eur": fmt_mvc(a.reward_cents),
             "frequency": a.frequency, "due_date": a.due_date,
             "verification": a.verification, "child_ids": assigned,
         })
@@ -1414,7 +1414,7 @@ def review_submission(submission_id: int, approve: bool, db: Session, auth: Auth
     audit(db, auth, "admin.submission.approve" if approve else "admin.submission.reject", str(s.id))
     if child.user_id:
         notify(db, child.user_id, "Richiesta approvata" if approve else "Richiesta rifiutata",
-               f"{a.name if a else 'Attività'}: {euro(net)} €" if approve else "La richiesta è stata rifiutata",
+               f"{a.name if a else 'Attività'}: {fmt_mvc(net)} MVC" if approve else "La richiesta è stata rifiutata",
                auth.family_id)
     db.commit()
     return {"id": s.id, "status": s.status, "credited_cents": net, "transaction_id": tx_id}
@@ -1439,7 +1439,7 @@ def rewards(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
     rows = db.execute(stmt.order_by(Reward.id)).scalars().all()
     return [{
         "id": r.id, "name": r.name, "description": r.description,
-        "price_cents": r.price_cents, "price_eur": euro(r.price_cents),
+        "price_cents": r.price_cents, "price_eur": fmt_mvc(r.price_cents),
         "available": r.available, "allowed_child_id": r.allowed_child_id,
     } for r in rows]
 
@@ -2471,8 +2471,8 @@ def savings_goals(db: Session = Depends(get_db), auth: Auth = Depends(current_au
         pct = min(100, int(bal * 100 / g.target_cents)) if g.target_cents else 0
         out.append({
             "id": g.id, "child_id": g.child_id, "name": g.name,
-            "target_cents": g.target_cents, "target_eur": euro(g.target_cents),
-            "current_cents": bal, "current_eur": euro(bal), "percent": pct,
+            "target_cents": g.target_cents, "target_eur": fmt_mvc(g.target_cents),
+            "current_cents": bal, "current_eur": fmt_mvc(bal), "percent": pct,
         })
     return out
 

@@ -167,7 +167,7 @@ class HomeActivity : BaseNavActivity() {
             runOnUiThread {
                 if (bal >= 0) {
                     balanceCents = bal
-                    balanceChip.text = SessionManager.fmtEuro(bal)
+                    balanceChip.text = SessionManager.fmtMvc(bal)
                 } else {
                     balanceChip.text = "offline"
                 }

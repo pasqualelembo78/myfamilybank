@@ -44,8 +44,8 @@ class FamilyActivity : BaseNavActivity() {
                     val cid = m.optInt("id")
                     val name = m.optString("name")
                     val card = UiKit.card(this,
-                        UiKit.row(this, "${m.optString("avatar", "👦")}  $name", SessionManager.fmtEuro(m.optInt("balance_cents", 0))),
-                        UiKit.row(this, "Trattenute future", SessionManager.fmtEuro(m.optInt("withholding_cents", 0)))
+                        UiKit.row(this, "${m.optString("avatar", "👦")}  $name", SessionManager.fmtMvc(m.optInt("balance_cents", 0))),
+                        UiKit.row(this, "Trattenute future", SessionManager.fmtMvc(m.optInt("withholding_cents", 0)))
                     )
                     if (SessionManager.isAdmin()) {
                         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -133,7 +133,7 @@ class FamilyActivity : BaseNavActivity() {
 
     private fun showMoneyDialog(childId: Int, name: String, kind: String) {
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
-        val amount = EditText(this).apply { hint = "Importo in euro (es. 5.00)"; inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL }
+        val amount = EditText(this).apply { hint = "Importo in MVC (es. 5.00)"; inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL }
         val reason = EditText(this).apply { hint = "Motivo" }
         layout.addView(amount); layout.addView(reason)
         val title = when (kind) { "credit" -> "Accredita $name"; "penalty" -> "Penalità $name"; else -> "Trattenuta futura $name" }
