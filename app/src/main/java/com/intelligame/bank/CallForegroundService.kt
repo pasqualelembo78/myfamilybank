@@ -65,6 +65,7 @@ class CallForegroundService : Service() {
         private const val NOTIFICATION_ID = 4401
 
         fun start(context: Context, callId: Int, type: String) {
+            AppLog.i("CALL", "start FGS: callId=$callId type=$type")
             val i = Intent(context, CallForegroundService::class.java)
                 .putExtra("call_id", callId)
                 .putExtra("call_type", type)

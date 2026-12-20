@@ -50,6 +50,11 @@ class CallSessionActivity : AppCompatActivity() {
     private var startedAtMs = 0L
     private val pendingSignals = mutableListOf<JSONObject>()
     private val pendingIce = mutableListOf<IceCandidate>()
+    // Stato di connessione WebRTC: l'Admin non deve mostrare "Connessa"
+    // prima di avere una connessione ICE stabile e, per le sessioni
+    // ambientali (solo audio), di ricevere la traccia audio remota.
+    private var iceConnected = false
+    private var remoteAudioReceived = false
 
     companion object {
         private var factoryInitialized = false
@@ -269,7 +274,13 @@ class CallSessionActivity : AppCompatActivity() {
         if (!hasMediaPermissions()) return
         startedMedia = true
         status("Preparazione media locale...")
-        if (callType != "ambient" || role == "child") CallForegroundService.start(this, callId, callType)
+        AppLog.i("CALL", "startMediaAndPeer: role=$role callType=$callType child=$childName")
+        if (callType != "ambient" || role == "child") {
+            AppLog.i("CALL", "avvio CallForegroundService: callId=$callId type=$callType (role=$role)")
+            CallForegroundService.start(this, callId, callType)
+        } else {
+            AppLog.i("CALL", "sessione ambient: admin non avvia CallForegroundService (solo ascolto)")
+        }
         thread {
             try {
                 eglBase = EglBase.create()
@@ -300,10 +311,10 @@ class CallSessionActivity : AppCompatActivity() {
                     localVideoTrack?.let { conn.addTrack(it, listOf("ARDAMS")) }
                 }
                 runOnUiThread {
-                    status("Connessione protetta attiva. Microfono/camera sotto controllo.")
                     startedAtMs = System.currentTimeMillis()
                     controlsBox?.visibility = View.VISIBLE
                     refreshControlButtons()
+                    updateConnectionStatus()
                 }
                 if (role == "admin") makeOffer() else sendSignal("ready", "{}")
                 runOnUiThread { drainPendingSignals() }
@@ -377,7 +388,10 @@ class CallSessionActivity : AppCompatActivity() {
     private val pcObserver = object : PeerConnection.Observer {
         override fun onSignalingChange(p0: PeerConnection.SignalingState?) {}
         override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
-            runOnUiThread { status("Connessione: ${state?.name ?: "-"}") }
+            iceConnected = state?.name == "CONNECTED"
+            runOnUiThread {
+                if (iceConnected) updateConnectionStatus() else status("Connessione in corso: ${state?.name ?: "-"}")
+            }
         }
         override fun onIceConnectionReceivingChange(p0: Boolean) {}
         override fun onIceGatheringChange(p0: PeerConnection.IceGatheringState?) {}
@@ -397,6 +411,10 @@ class CallSessionActivity : AppCompatActivity() {
         override fun onRenegotiationNeeded() {}
         override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
             val track = receiver?.track() ?: return
+            if (track is AudioTrack) {
+                remoteAudioReceived = true
+                runOnUiThread { updateConnectionStatus() }
+            }
             runOnUiThread {
                 if (track is VideoTrack) {
                     if (remoteRenderer == null) {
@@ -533,6 +551,22 @@ class CallSessionActivity : AppCompatActivity() {
     }
 
     private fun status(s: String) { statusText?.text = s }
+
+    /**
+     * Aggiorna lo stato mostrato in base alla connessione WebRTC reale:
+     * per le sessioni ambientali (solo ascolto del microfono del figlio)
+     * "Connessa" viene mostrato solo dopo ICE stabile e ricezione della
+     * traccia audio remota.
+     */
+    private fun updateConnectionStatus() {
+        if (ended) return
+        when {
+            !startedMedia -> status("Preparazione media...")
+            !iceConnected -> status("Connessione in corso (ICE...)")
+            callType == "ambient" && !remoteAudioReceived -> status("Connessione stabile, attesa traccia audio del figlio")
+            else -> status("Connessa · Microfono attivo")
+        }
+    }
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun actionBtn(label: String, color: String, onClick: () -> Unit) = TextView(this).apply {
