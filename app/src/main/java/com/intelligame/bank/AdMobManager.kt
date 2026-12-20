@@ -19,13 +19,13 @@ import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
  * di unit ID qui sotto.
  *
  * Vincoli rispettati:
- * - il rewarded è associato solo a azioni reali (conferma obiettivo, riscatto ricetta);
- *   ogni pressione di pulsante non attiva un annuncio;
- * - l'interstitial compare solo in passaggi naturali (es. navigazione tra sezioni
- *   di Home), mai durante attività, pagamenti o operazioni delicate;
- * - il banner è una posizione 'banner' configurabile dal backend (AdPlacement);
- *   la UI User può mostrare un banner non invasivo tramite la stessa integrazione
- *   (vedi docs/DIGITAL_MONETIZATION.md).
+ * - il rewarded viene mostrato SOLO alla conferma di un'attività da parte
+ *   della bambina (ActivitiesActivity.submitAfterReward); nessun annuncio
+ *   viene attivato dalla navigazione o dal riscatto di un premio;
+ * - l'interstitial non è più usato nella navigazione: la UI non mostra
+ *   annunci a ogni tap;
+ * - il banner è una posizione 'banner' configurabile dal backend (AdPlacement)
+ *   e viene inflato in fondo a ogni pagina da AdMobBanner/BaseNavActivity.
  */
 object AdMobManager {
 

@@ -103,18 +103,18 @@ class HomeActivity : BaseNavActivity() {
         } else {
             row1.addView(homeTile("💳", "PORTAFOGLIO", "Saldo e movimenti", "#3F51B5", "#1A237E") { startActivity(Intent(this, AccountsActivity::class.java)) })
             row1.addView(spacerH(dp(8)))
-            row1.addView(homeTile("🧹", "ATTIVITÀ", "Cosa puoi fare", "#00897B", "#004D40") { openWithInterstitial(Intent(this, ActivitiesActivity::class.java)) })
+            row1.addView(homeTile("🧹", "ATTIVITÀ", "Cosa puoi fare", "#00897B", "#004D40") { startActivity(Intent(this, ActivitiesActivity::class.java)) })
         }
         grid.addView(row1)
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         if (admin) {
-            row2.addView(homeTile("🧹", "ATTIVITÀ", "Crea e assegna", "#00897B", "#004D40") { openWithInterstitial(Intent(this, ActivitiesActivity::class.java)) })
+            row2.addView(homeTile("🧹", "ATTIVITÀ", "Crea e assegna", "#00897B", "#004D40") { startActivity(Intent(this, ActivitiesActivity::class.java)) })
             row2.addView(spacerH(dp(8)))
-            row2.addView(homeTile("🎁", "PREMI", "Catalogo famiglia", "#6A1B9A", "#4A148C") { openWithInterstitial(Intent(this, RewardsActivity::class.java)) })
+            row2.addView(homeTile("🎁", "PREMI", "Catalogo famiglia", "#6A1B9A", "#4A148C") { startActivity(Intent(this, RewardsActivity::class.java)) })
         } else {
-            row2.addView(homeTile("🎁", "PREMI", "Richiedi un premio", "#6A1B9A", "#4A148C") { openWithInterstitial(Intent(this, RewardsActivity::class.java)) })
+            row2.addView(homeTile("🎁", "PREMI", "Richiedi un premio", "#6A1B9A", "#4A148C") { startActivity(Intent(this, RewardsActivity::class.java)) })
             row2.addView(spacerH(dp(8)))
-            row2.addView(homeTile("🎯", "OBIETTIVI", "Risparmio", "#F57C00", "#E65100") { openWithInterstitial(Intent(this, GoalsActivity::class.java)) })
+            row2.addView(homeTile("🎯", "OBIETTIVI", "Risparmio", "#F57C00", "#E65100") { startActivity(Intent(this, GoalsActivity::class.java)) })
         }
         grid.addView(row2)
         contentRoot.addView(grid)
@@ -128,7 +128,7 @@ class HomeActivity : BaseNavActivity() {
             quickRow.addView(spacerH(dp(6)))
             quickRow.addView(quickChip("📈", "Storico", "#7E57C2") { startActivity(Intent(this, MovementsActivity::class.java)) })
             quickRow.addView(spacerH(dp(6)))
-            quickRow.addView(quickChip("🎯", "Obiettivi", "#F57C00") { openWithInterstitial(Intent(this, GoalsActivity::class.java)) })
+            quickRow.addView(quickChip("🎯", "Obiettivi", "#F57C00") { startActivity(Intent(this, GoalsActivity::class.java)) })
         } else {
             quickRow.addView(quickChip("📋", "Richieste", "#00BCD4") { startActivity(Intent(this, ApprovalsActivity::class.java)) })
             quickRow.addView(spacerH(dp(6)))
@@ -194,11 +194,6 @@ class HomeActivity : BaseNavActivity() {
                 box.addView(UiKit.row(this, "👑 Abbonamento Premium", "Piano gratuito"))
             }
         }
-    }
-
-    private fun openWithInterstitial(intent: Intent) {
-        // Interstitial solo in un passaggio naturale di navigazione.
-        AdMobManager.showInterstitial(this, this) { startActivity(intent) }
     }
 
     // --- UI helpers (kept from original Home style) ---

@@ -141,15 +141,11 @@ class RewardsActivity : BaseNavActivity() {
     }
 
     private fun requestReward(rewardId: Int) {
-        // "Riscatto di una ricompensa": la richiesta viene inviata
-        // solo dopo il premio AdMob confermato da Google.
-        AdMobManager.showRewarded(this, this, {
-            doAsync({ ApiClient.postForm(this, "/redemptions", mapOf("reward_id" to rewardId.toString())) }) { r ->
-                runOnUiThread { toast(if (r.ok) "Richiesta premio inviata" else r.message()) }
-            }
-        }, {
-            toast("Annuncio non disponibile: la richiesta non è stata inviata")
-        })
+        // Il riscatto del premio NON mostra pubblicità: gli annunci sono
+        // riservati esclusivamente alla conferma di un'attività.
+        doAsync({ ApiClient.postForm(this, "/redemptions", mapOf("reward_id" to rewardId.toString())) }) { r ->
+            runOnUiThread { toast(if (r.ok) "Richiesta premio inviata" else r.message()) }
+        }
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
