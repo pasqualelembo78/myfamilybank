@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -25,7 +26,15 @@ class SplashActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setBackgroundColor(Color.parseColor(UiKit.BG))
         }
-        root.addView(TextView(this).apply { text = "🏦"; textSize = 72f; gravity = Gravity.CENTER })
+        // Logo dell'app: User e Admin usano la propria icona
+        // (R.mipmap.ic_launcher viene risolto dal flavor di build).
+        root.addView(ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            layoutParams = LinearLayout.LayoutParams(UiKit.dp(this@SplashActivity, 110), UiKit.dp(this@SplashActivity, 110)).apply {
+                bottomMargin = UiKit.dp(this@SplashActivity, 10)
+            }
+            contentDescription = "Logo MyFamilyBank"
+        })
         root.addView(TextView(this).apply {
             text = "MYFAMILYBANK"; textSize = 26f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             typeface = Typeface.create("sans-serif-black", Typeface.BOLD)

@@ -9,6 +9,11 @@ Da completare **prima** di presentare le app (Admin e User) a Google Play Consol
 4. Inserire nel Play Console l'**URL di eliminazione account**: `https://www.myfamilybank.it/delete-account.html`.
    La cancellazione è disponibile anche in-app (Impostazioni → Elimina definitivamente il mio account).
 
+## E. Materiali grafici
+1. Icona app User (512x512): `img/playstore/myfamilybank-512.png` (`myfamilybank.png` originale).
+2. Icona app Admin (512x512): `img/playstore/myfamilybankadmin-512.png` (`myfamilybankadmin.png` originale).
+3. Le stesse immagini sono integrate come icona launcher, icona adattiva e logo nelle schermate Splash/Login di entrambi i flavor.
+
 ## B. Configurazione manuale (imposta su ogni dispositivo)
 1. Concedere `android.permission.PACKAGE_USAGE_STATS` alle app (User), perché il monitoraggio utilizzo (Digital Wellbeing) richiede questa permission protetta.
 2. Attivare l'accesso alle usage stats (impostazioni di utilizzo dell'app).

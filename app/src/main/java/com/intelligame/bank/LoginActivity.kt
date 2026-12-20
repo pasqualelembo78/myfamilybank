@@ -26,7 +26,12 @@ class LoginActivity : AppCompatActivity() {
             setPadding(dp(20), dp(40), dp(20), dp(24))
         }
 
-        root.addView(TextView(this).apply { text = "🏦"; textSize = 64f; gravity = Gravity.CENTER })
+        // Logo del flavor (User o Admin) identico a quello usato nella Play Store
+        root.addView(ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            layoutParams = LinearLayout.LayoutParams(dp(88), dp(88)).apply { bottomMargin = dp(8) }
+            contentDescription = "Logo MyFamilyBank"
+        })
         root.addView(TextView(this).apply {
             text = "MYFAMILYBANK"; textSize = 24f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
