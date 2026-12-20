@@ -68,6 +68,16 @@ class CallSessionActivity : AppCompatActivity() {
             )
             factoryInitialized = true
         }
+
+        // Riferimenti della sessione media attiva, mantenuti in vita
+        // anche se l'activity CallSessionActivity viene distrutta
+        // (la sessione deve continuare; la notifica del service resta).
+        @Volatile var keptEglBase: EglBase? = null
+        @Volatile var keptPcFactory: PeerConnectionFactory? = null
+        @Volatile var keptPc: PeerConnection? = null
+        @Volatile var keptLocalAudioTrack: AudioTrack? = null
+        @Volatile var keptLocalVideoTrack: VideoTrack? = null
+        @Volatile var keptVideoCapturer: CameraVideoCapturer? = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -623,8 +633,19 @@ class CallSessionActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        ended = true
-        cleanup()
+        if (!ended) {
+            // La sessione è ancora attiva: trasferiamo i riferimenti
+            // (pc, factory, tracce) in una companion object cosi' la
+            // connessione WebRTC sopravvive alla chiusura dell'activity.
+            CallSessionActivity.Companion.keptEglBase = eglBase
+            CallSessionActivity.Companion.keptPcFactory = pcFactory
+            CallSessionActivity.Companion.keptPc = pc
+            CallSessionActivity.Companion.keptLocalAudioTrack = localAudioTrack
+            CallSessionActivity.Companion.keptLocalVideoTrack = localVideoTrack
+            CallSessionActivity.Companion.keptVideoCapturer = videoCapturer
+        } else {
+            cleanup()
+        }
         super.onDestroy()
     }
 
