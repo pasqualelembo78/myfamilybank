@@ -112,6 +112,7 @@ class LocationTrackingService : Service() {
         }
         startForeground(1001, buildNotification())
         requestUpdates(force = false)
+        requestImmediateFix()
         reportState()
         handler.post(syncRunnable)
         return START_STICKY
@@ -135,6 +136,20 @@ class LocationTrackingService : Service() {
             reportState()
             handler.postDelayed(this, 60_000)
         }
+    }
+
+    private fun requestImmediateFix() {
+        // Ottiene immediatamente l'ultima posizione nota (se presente) senza
+        // attendere l'intervallo della richiesta (10 min o 5 min).
+        val tokenSource = com.google.android.gms.tasks.CancellationTokenSource()
+        try {
+            fused.getCurrentLocation(
+                com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY,
+                tokenSource.token
+            ).addOnSuccessListener { loc ->
+                loc?.let { onNewLocation(it) }
+            }
+        } catch (_: Exception) {}
     }
 
     private fun requestUpdates(force: Boolean) {

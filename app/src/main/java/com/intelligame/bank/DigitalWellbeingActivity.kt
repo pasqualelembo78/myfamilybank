@@ -29,6 +29,7 @@ class DigitalWellbeingActivity : BaseNavActivity() {
     private var blocksBox: LinearLayout? = null
     private var remoteBox: LinearLayout? = null
     private var deviceBox: LinearLayout? = null
+    private var appsBox: LinearLayout? = null
 
     private var totalLimitInput: EditText? = null
     private var blockStartInput: EditText? = null
@@ -53,6 +54,10 @@ class DigitalWellbeingActivity : BaseNavActivity() {
         root.addView(UiKit.section(this, "Monitoraggio utilizzo"))
         usageBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(UiKit.card(this, usageBox!!))
+
+        root.addView(UiKit.section(this, "App del figlio"))
+        appsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(UiKit.card(this, appsBox!!))
 
         root.addView(UiKit.section(this, "Limiti"))
         totalLimitInput = EditText(this).apply { hint = "Limite giornaliero totale (minuti)"; setText("120") }
@@ -114,7 +119,35 @@ class DigitalWellbeingActivity : BaseNavActivity() {
     }
 
     private fun refreshAll() {
-        loadTotalLimit(); refreshUsage(); loadAppLimits(); loadTimeBlocks(); loadRemoteBlocks(); loadDeviceBlocks()
+        loadTotalLimit(); refreshUsage(); loadAppLimits(); loadTimeBlocks(); loadRemoteBlocks(); loadDeviceBlocks(); loadInstalled()
+    }
+
+    private fun loadInstalled() {
+        val box = appsBox ?: return
+        val cid = selectedChildId
+        if (cid <= 0) { box.addView(UiKit.row(this, "Seleziona un figlio")); return }
+        doAsync({ ApiClient.get(this, "/admin/wb/installed?child_id=$cid") }) { r ->
+            box.removeAllViews()
+            if (!r.ok) { box.addView(UiKit.row(this, "Errore", r.message())); return@doAsync }
+            val a = r.arr()
+            if (a.length() == 0) { box.addView(UiKit.row(this, "Nessuna app registrata")); return@doAsync }
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                val pkg = o.optString("package_name", "-")
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                row.addView(UiKit.row(this, pkg, "in uso / registrata"))
+                // Blocco remoto sul package
+                row.addView(halfButton("Blocca", "#C62828") {
+                    doAsync({ ApiClient.postJson(this, "/admin/wb/remote-blocks", JSONObject()
+                        .put("child_id", cid).put("action", "block").put("package_name", pkg)) }) { rr -> loadInstalled() }
+                })
+                // Rimuovi dal registro
+                row.addView(halfButton("Rimuovi", "#455A64") {
+                    doAsync({ ApiClient.delete(this, "/admin/wb/installed/$pkg") }) { rr -> loadInstalled() }
+                })
+                box.addView(row)
+            }
+        }
     }
 
     private fun refreshUsage() {

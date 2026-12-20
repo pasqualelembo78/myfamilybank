@@ -3520,6 +3520,34 @@ def wb_installed(payload: InstalledIn, db: Session = Depends(get_db), auth: Auth
     return {"ok": True, "added": added}
 
 
+@app.get("/admin/wb/installed")
+def list_installed(child_id: int | None = None, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    ids = visible_child_ids(db, auth)
+    if not ids:
+        raise HTTPException(403, "Nessun figlio disponibile")
+    if child_id is None:
+        child_id = ids[0]
+    child = _child_of(db, auth, child_id, admin=auth.is_admin)
+    rows = db.execute(
+        select(InstalledApp).where(InstalledApp.child_id == child.id)
+        .order_by(InstalledApp.package_name.asc())).scalars().all()
+    return [{"package_name": r.package_name, "child_id": r.child_id} for r in rows]
+
+
+@app.delete("/admin/wb/installed/{package_name}")
+def delete_installed(package_name: str, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    pkg = (package_name or "").strip()[:200]
+    if not pkg:
+        raise HTTPException(400, "package_name obbligatorio")
+    rows = db.execute(
+        select(InstalledApp).where(InstalledApp.family_id == auth.family_id,
+                                   InstalledApp.package_name == pkg)).scalars().all()
+    db.execute(delete(InstalledApp).where(InstalledApp.family_id == auth.family_id,
+                                           InstalledApp.package_name == pkg))
+    db.commit()
+    return {"ok": True, "removed": len(rows)}
+
+
 # ───────────────────────── Endpoint: limiti per app ─────────────────────────
 
 @app.get("/admin/wb/app-limits")
