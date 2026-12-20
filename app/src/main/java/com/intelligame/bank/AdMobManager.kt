@@ -15,9 +15,8 @@ import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
 /**
  * Gestione Google AdMob per l'app User.
  *
- * Durante lo sviluppo vengono usati gli ID di test pubblicati da Google
- * (TEST_APP_ID nel manifest). Per la produzione sostituire le costanti di
- * unit ID con quelli dell'account AdMob.
+ * ID di produzione (account AdMob): TEST_APP_ID nel manifest e le costanti
+ * di unit ID qui sotto.
  *
  * Vincoli rispettati:
  * - il rewarded è associato solo a azioni reali (conferma obiettivo, riscatto ricetta);
@@ -30,10 +29,10 @@ import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
  */
 object AdMobManager {
 
-    const val TEST_APP_ID = "ca-app-pub-3940256099942544~3347511713"
-    const val TEST_BANNER_UNIT = "ca-app-pub-3940256099942544/6300978111"
-    const val TEST_REWARDED_UNIT = "ca-app-pub-3940256099942544/5575463023"
-    const val TEST_INTERSTITIAL_UNIT = "ca-app-pub-3940256099942544/1033173712"
+    const val TEST_APP_ID = "ca-app-pub-2572171530354182~9302575563"
+    const val TEST_BANNER_UNIT = "ca-app-pub-2572171530354182/4554837884"
+    const val TEST_REWARDED_UNIT = "ca-app-pub-2572171530354182/3364366528"
+    const val TEST_INTERSTITIAL_UNIT = "ca-app-pub-2572171530354182/4171694505"
 
     fun request(): AdRequest = AdRequest.Builder().build()
 

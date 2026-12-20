@@ -45,6 +45,9 @@ open class BaseNavActivity : AppCompatActivity() {
         }
         view?.let { contentWrapper.addView(it) }
         shell.addView(contentWrapper)
+        // Banner pubblicitario in fondo (sopra la barra di navigazione),
+        // presente in ogni pagina dell'app (admin e user).
+        shell.addView(AdMobBanner.createSmall(this))
         bottomNavView = buildBottomNav()
         shell.addView(bottomNavView)
         super.setContentView(shell)

@@ -31,8 +31,7 @@ Premium attivi, stato abbonamento del figlio.
 
 ## 2. Google AdMob (app User)
 
-- App ID di test nel manifest (`ca-app-pub-3940256099942544~3347511713`); per
-  produzione sostituire con l'App ID reale.
+- App ID nel manifest (`ca-app-pub-2572171530354182~9302575563`).
 - **Rewarded** (`AdMobManager.showRewarded`): collegato solo a azioni reali:
   - conferma di un obiettivo raggiunto (richiesta di attività → `ActivitiesActivity`);
   - riscatto di una ricompensa (richiesta premio → `RewardsActivity`).
