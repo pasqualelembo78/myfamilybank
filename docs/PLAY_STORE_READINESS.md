@@ -6,6 +6,8 @@ Da completare **prima** di presentare le app (Admin e User) a Google Play Consol
 1. Pubblicare la [Privacy Policy](PRIVACY_POLICY.md) su un URL pubblico e inserirlo nel Play Console.
 2. Compilare il modulo **Data Safety** con i dati elencati in [DATA_SAFETY.md](DATA_SAFETY.md).
 3. Dichiarare che le app sono pensate per famiglie con figli e indicare la gestione dei minori (COPPA/Families).
+4. Inserire nel Play Console l'**URL di eliminazione account**: `https://www.myfamilybank.it/delete-account.html`.
+   La cancellazione è disponibile anche in-app (Impostazioni → Elimina definitivamente il mio account).
 
 ## B. Configurazione manuale (imposta su ogni dispositivo)
 1. Concedere `android.permission.PACKAGE_USAGE_STATS` alle app (User), perché il monitoraggio utilizzo (Digital Wellbeing) richiede questa permission protetta.

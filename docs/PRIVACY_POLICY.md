@@ -55,8 +55,20 @@ disabilitabili e revocabili.
 ## 4. Conservazione e cancellazione
 
 I dati vengono conservati secondo lo stato funzionale dell'app (es. 365 giorni
-per i dati di posizione, a scelta della famiglia). È possibile richiedere la
-cancellazione dei dati con la famiglia, su richiesta.
+per i dati di posizione, a scelta della famiglia).
+
+**Cancellazione account:** l'utente può eliminare il proprio account e i dati
+associati in modo autonomo, senza contattare il supporto:
+
+- Dall'app: **Impostazioni → Elimina definitivamente il mio account**.
+- Dal web: https://www.myfamilybank.it/delete-account.html — inserendo la
+  propria email/username e password/PIN.
+
+La cancellazione è immediata e definitiva. Un amministratore che elimina il
+proprio account cancella l'intera famiglia (profili dei figli, conti,
+movimenti, compiti, premi, cronologia posizione e dati collegati). Un figlio
+che elimina il proprio account cancella solo il suo profilo e i suoi dati.
+I token di accesso emessi precedentemente vengono disattivati.
 
 ## 5. Diritti dell'utente
 

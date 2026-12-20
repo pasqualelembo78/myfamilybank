@@ -14,7 +14,7 @@ from pathlib import Path
 
 import jwt
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from passlib.context import CryptContext
 from pydantic import BaseModel
 from sqlalchemy import (
@@ -460,16 +460,20 @@ def get_db():
         db.close()
 
 
-def current_auth(authorization: str | None = Header(default=None)) -> Auth:
+def current_auth(authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> Auth:
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(401, "Token mancante")
     try:
         payload = jwt.decode(authorization.split(" ", 1)[1], JWT_SECRET, algorithms=["HS256"])
-        return Auth(
-            int(payload["sub"]), int(payload["fam"]), payload["role"], payload.get("name", "")
-        )
+        user_id = int(payload["sub"])
     except Exception:
         raise HTTPException(401, "Token non valido o scaduto")
+    # Il token resta firmato anche dopo la cancellazione: verifichiamo che
+    # l'utente esista ancora, così i vecchi token diventano inutilizzabili.
+    user = db.get(User, user_id)
+    if not user or not user.active:
+        raise HTTPException(401, "Account non disponibile")
+    return Auth(user.id, user.family_id, user.role, user.name)
 
 
 def admin_only(auth: Auth = Depends(current_auth)) -> Auth:
@@ -1022,15 +1026,14 @@ def register(payload: RegisterIn, db: Session = Depends(get_db)):
     }
 
 
-@app.post("/auth/login")
-def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
-    ident = payload.identifier.strip().lower()
-    key = f"{ident}:{request.client.host if request.client else 'unknown'}"
-    check_login_limit(key)
-    # Uno stesso identificatore può appartenere sia all'email di un admin sia
-    # allo username di un figlio. In quel caso scegliamo l'utente la cui
-    # password/PIN corrisponde, così "google/google" entra come admin e
-    # "google/1234" entra come figlio senza errori 500.
+def find_user_by_credentials(db: Session, identifier: str, secret: str):
+    """Trova l'utente attivo il cui identificatore e password/PIN corrispondono.
+
+    Uno stesso identificatore può essere email di un admin e username di un
+    figlio: in quel caso sceglie chi ha la password giusta, evitando il
+    MultipleResultsFound che produceva HTTP 500.
+    """
+    ident = identifier.strip().lower()
     candidates = db.execute(
         select(User).where(
             (func.lower(User.email) == ident) | (func.lower(User.username) == ident),
@@ -1038,12 +1041,19 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
         )
     ).scalars().all()
     candidates.sort(key=lambda u: (0 if (u.email or "").lower() == ident else 1, u.id))
-    user = None
     for candidate in candidates:
         secret_hash = candidate.password_hash or candidate.pin_hash
-        if secret_hash and verify_secret(payload.secret, secret_hash):
-            user = candidate
-            break
+        if secret_hash and verify_secret(secret, secret_hash):
+            return candidate
+    return None
+
+
+@app.post("/auth/login")
+def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
+    ident = payload.identifier.strip().lower()
+    key = f"{ident}:{request.client.host if request.client else 'unknown'}"
+    check_login_limit(key)
+    user = find_user_by_credentials(db, ident, payload.secret)
     if user is None:
         login_failed(key)
         raise HTTPException(401, "Credenziali non valide")
@@ -1060,6 +1070,65 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
         "child_id": child_id,
         "api_base": PUBLIC_API_BASE,
     }
+
+
+def _delete_account_data(db: Session, user: User):
+    """Cancella l'account e tutti i dati collegati.
+
+    Un admin cancella l'intera famiglia (tutte le tabelle hanno FK con
+    ON DELETE CASCADE). Un figlio cancella solo il proprio profilo e i
+    suoi dati (le tabelle con child_id hanno CASCADE).
+    """
+    if user.role == "admin":
+        fam = db.get(Family, user.family_id)
+        if fam is not None:
+            db.delete(fam)
+    else:
+        child = db.execute(
+            select(Child).where(Child.family_id == user.family_id, Child.user_id == user.id)
+        ).scalar_one_or_none()
+        if child is not None:
+            db.delete(child)
+        db.delete(user)
+    db.commit()
+
+
+@app.delete("/account")
+def delete_account(auth: Auth = Depends(current_auth), db: Session = Depends(get_db)):
+    """Cancellazione account dall'interno dell'app (richiesta Google Play)."""
+    user = db.get(User, auth.user_id)
+    if not user:
+        raise HTTPException(401, "Account non disponibile")
+    _delete_account_data(db, user)
+    return {"deleted": True, "message": "Account e dati cancellati"}
+
+
+WEB_DELETE_PAGE = "https://www.myfamilybank.it/delete-account.html"
+WEB_DELETED_PAGE = "https://www.myfamilybank.it/account-deleted.html"
+
+
+@app.post("/account/delete-web")
+def delete_account_web(
+    request: Request,
+    identifier: str = Form(...),
+    secret: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    """Cancellazione account dal sito web: verifica le credenziali e redirects."""
+    ident = identifier.strip().lower()
+    key = f"delete:{ident}:{request.client.host if request.client else 'unknown'}"
+    check_login_limit(key)
+    user = find_user_by_credentials(db, ident, secret)
+    if user is None:
+        login_failed(key)
+        return RedirectResponse(WEB_DELETE_PAGE + "?error=credentials", status_code=303)
+    try:
+        _delete_account_data(db, user)
+    except Exception:
+        db.rollback()
+        return RedirectResponse(WEB_DELETE_PAGE + "?error=server", status_code=303)
+    login_ok(key)
+    return RedirectResponse(WEB_DELETED_PAGE, status_code=303)
 
 
 def _family_settings(fam: Family) -> dict:

@@ -69,6 +69,35 @@ class SettingsActivity : BaseNavActivity() {
         body.addView(refresh)
         loadNotifications(notifBox)
 
+        body.addView(UiKit.section(this, "Elimina account"))
+        body.addView(UiKit.card(this,
+            TextView(this).apply {
+                text = "La cancellazione è definitiva: rimuove l'account e tutti i dati associati. " +
+                    "Per un amministratore vengono eliminati anche i profili dei figli e i dati della famiglia."
+                setTextColor(Color.parseColor("#FFCDD2")); textSize = 12f
+                setPadding(0, 0, 0, UiKit.dp(this@SettingsActivity, 8))
+            },
+            UiKit.button(this, "Elimina definitivamente il mio account", "#C62828") {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Eliminare l'account?")
+                    .setMessage("Questa operazione non può essere annullata. Tutti i dati della famiglia verranno cancellati.")
+                    .setPositiveButton("Elimina") { _, _ ->
+                        doAsync({ ApiClient.delete(this, "/account") }) { r ->
+                            if (r.ok) {
+                                toast("Account e dati eliminati")
+                                SessionManager.logout(this)
+                                startActivity(Intent(this, LoginActivity::class.java).apply {
+                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                                })
+                                finish()
+                            } else toast(r.message())
+                        }
+                    }
+                    .setNegativeButton("Annulla", null)
+                    .show()
+            }
+        ))
+
         body.addView(UiKit.section(this, "Sessione"))
         body.addView(UiKit.button(this, "Esci", "#C62828") {
             SessionManager.logout(this)
