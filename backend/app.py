@@ -1027,19 +1027,24 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
     ident = payload.identifier.strip().lower()
     key = f"{ident}:{request.client.host if request.client else 'unknown'}"
     check_login_limit(key)
-    # Un identificatore può essere usato sia come email di un admin sia come
-    # username di un figlio: in quel caso scalar_one_or_none() sollevava
-    # MultipleResultsFound (HTTP 500). Priorizziamo la corrispondenza email
-    # e, in caso di username duplicati, prendiamo il primo utente attivo.
-    user = db.execute(
-        select(User).where(func.lower(User.email) == ident)
-    ).scalar_one_or_none()
+    # Uno stesso identificatore può appartenere sia all'email di un admin sia
+    # allo username di un figlio. In quel caso scegliamo l'utente la cui
+    # password/PIN corrisponde, così "google/google" entra come admin e
+    # "google/1234" entra come figlio senza errori 500.
+    candidates = db.execute(
+        select(User).where(
+            (func.lower(User.email) == ident) | (func.lower(User.username) == ident),
+            User.active.is_(True),
+        )
+    ).scalars().all()
+    candidates.sort(key=lambda u: (0 if (u.email or "").lower() == ident else 1, u.id))
+    user = None
+    for candidate in candidates:
+        secret_hash = candidate.password_hash or candidate.pin_hash
+        if secret_hash and verify_secret(payload.secret, secret_hash):
+            user = candidate
+            break
     if user is None:
-        user = db.execute(
-            select(User).where(func.lower(User.username) == ident, User.active.is_(True))
-            .order_by(User.id)
-        ).scalars().first()
-    if not user or not user.active or not verify_secret(payload.secret, user.password_hash or user.pin_hash):
         login_failed(key)
         raise HTTPException(401, "Credenziali non valide")
     login_ok(key)
