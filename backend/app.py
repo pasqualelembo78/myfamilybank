@@ -1027,11 +1027,18 @@ def login(payload: LoginIn, request: Request, db: Session = Depends(get_db)):
     ident = payload.identifier.strip().lower()
     key = f"{ident}:{request.client.host if request.client else 'unknown'}"
     check_login_limit(key)
+    # Un identificatore può essere usato sia come email di un admin sia come
+    # username di un figlio: in quel caso scalar_one_or_none() sollevava
+    # MultipleResultsFound (HTTP 500). Priorizziamo la corrispondenza email
+    # e, in caso di username duplicati, prendiamo il primo utente attivo.
     user = db.execute(
-        select(User).where(
-            (func.lower(User.email) == ident) | (func.lower(User.username) == ident)
-        )
+        select(User).where(func.lower(User.email) == ident)
     ).scalar_one_or_none()
+    if user is None:
+        user = db.execute(
+            select(User).where(func.lower(User.username) == ident, User.active.is_(True))
+            .order_by(User.id)
+        ).scalars().first()
     if not user or not user.active or not verify_secret(payload.secret, user.password_hash or user.pin_hash):
         login_failed(key)
         raise HTTPException(401, "Credenziali non valide")
