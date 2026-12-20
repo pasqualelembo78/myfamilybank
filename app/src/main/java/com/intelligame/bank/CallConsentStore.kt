@@ -36,7 +36,7 @@ object CallConsentStore {
     }
 
     fun audio(c: Context): Boolean = prefs(c).getBoolean(KEY_AUDIO, true)
-    fun ambient(c: Context): Boolean = prefs(c).getBoolean(KEY_AMBIENT, false)
+    fun ambient(c: Context): Boolean = prefs(c).getBoolean(KEY_AMBIENT, true)
     fun video(c: Context): Boolean = prefs(c).getBoolean(KEY_VIDEO, true)
 
     fun androidPermissionsGranted(c: Context, needCamera: Boolean = true): Boolean {

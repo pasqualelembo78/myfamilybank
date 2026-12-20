@@ -73,7 +73,7 @@ class CallConsentActivity : AppCompatActivity() {
             val o = r.json()
             if (o.optBoolean("enabled", false)) {
                 audio.isChecked = o.optBoolean("audio", true)
-                ambient.isChecked = o.optBoolean("ambient", false)
+                ambient.isChecked = o.optBoolean("ambient", true)
                 video.isChecked = o.optBoolean("video", true)
                 status.text = "Consenso attivo sul server. Permessi Android: ${if (CallConsentStore.androidPermissionsGranted(this, video.isChecked)) "concessi" else "da concedere"}."
             } else {
