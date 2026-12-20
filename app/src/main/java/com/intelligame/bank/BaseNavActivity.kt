@@ -116,22 +116,21 @@ open class BaseNavActivity : AppCompatActivity() {
         val admin = SessionManager.isAdmin()
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Color.parseColor("#0A0618"))
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            setPadding(0, dp(4), 0, dp(6))
-
-            addView(navItem("Home", "🏦", active == "Home") { navigateTo("Home") })
+            setPadding(dp(4), dp(0), dp(6), dp(0))
             if (admin) {
-                addView(navItem("Figli", "👥", active == "Famiglia") { navigateTo("Famiglia") })
-                addView(navItem("Attività", "🧹", active == "Attivita") { navigateTo("Attivita") })
-                addView(navItem("Premi", "🎁", active == "Premi") { navigateTo("Premi") })
-                addView(navItem("Altro", "⚙️", active == "Altro") { showAltroMenu() })
+                addView(navItem("HOME", "\uD83C\uDF90", active == "Home") { navigateTo("Home") })
+                addView(navItem("FAMIGLIA", "\uD83D\uDC65", active == "Famiglia") { navigateTo("Famiglia") })
+                addView(navItem("SICUREZZA", "\uD83D\uDD1F", active == "Sicurezza") { navigateTo("Sicurezza") })
+                addView(navItem("BANK", "\uD83C\uDF26", active == "Bank") { navigateTo("Bank") })
+                addView(navItem("ALTRO", "\u2699\uFE0F", active == "Altro") { showAltroMenu() })
             } else {
-                addView(navItem("Portafoglio", "💳", active == "Conti") { navigateTo("Conti") })
-                addView(navItem("Attività", "🧹", active == "Attivita") { navigateTo("Attivita") })
-                addView(navItem("Premi", "🎁", active == "Premi") { navigateTo("Premi") })
-                addView(navItem("Altro", "⚙️", active == "Altro") { showAltroMenu() })
+                addView(navItem("HOME", "\uD83C\uDF90", active == "Home") { navigateTo("Home") })
+                addView(navItem("ATTIVIT\u00C0", "\uD83E\uDD9A", active == "Attivita") { navigateTo("Attivita") })
+                addView(navItem("PORTAFOGLIO", "\uD83D\uDCAC", active == "Conti") { navigateTo("Conti") })
+                addView(navItem("SICUREZZA", "\uD83D\uDD1F", active == "Sicurezza") { navigateTo("Sicurezza") })
+                addView(navItem("PROFILO", "\uD83D\uDC64", active == "Profilo") { navigateTo("Profilo") })
             }
         }
     }
@@ -140,20 +139,22 @@ open class BaseNavActivity : AppCompatActivity() {
         val color = if (isActive) "#A78BFA" else "#4A3870"
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             isClickable = true; isFocusable = true
-            setOnClickListener { onClick() }
             addView(TextView(this@BaseNavActivity).apply { text = icon; textSize = 20f; gravity = Gravity.CENTER })
             addView(TextView(this@BaseNavActivity).apply {
-                text = label; textSize = 9f; gravity = Gravity.CENTER
+                text = label
+                textSize = 9f
+                gravity = Gravity.CENTER
                 setTextColor(Color.parseColor(color))
                 typeface = if (isActive) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             })
             if (isActive) {
                 addView(View(this@BaseNavActivity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(20), dp(3)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(2) }
-                    background = GradientDrawable().apply { cornerRadius = dp(2).toFloat(); setColor(Color.parseColor("#A78BFA")) }
+                    layoutParams = LinearLayout.LayoutParams(dp(20), dp(3))
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    background = GradientDrawable().apply { setColor(Color.parseColor(color)); setShape(GradientDrawable.RECTANGLE) }
                 })
             }
         }
@@ -166,43 +167,105 @@ open class BaseNavActivity : AppCompatActivity() {
             "Conti" -> AccountsActivity::class.java
             "Famiglia" -> FamilyActivity::class.java
             "Attivita" -> ActivitiesActivity::class.java
-            "Premi" -> RewardsActivity::class.java
             "Movimenti" -> MovementsActivity::class.java
+            "Sicurezza" -> if (SessionManager.isAdmin()) AdminSafetyActivity::class.java else KidsSafetyActivity::class.java
+            "Bank" -> AdminBankActivity::class.java
+            "Profilo" -> KidsProfileActivity::class.java
             else -> return
         }
         startActivity(Intent(this, targetClass).apply { flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP })
         @Suppress("DEPRECATION") overridePendingTransition(0, 0)
     }
 
+    // Menu ALTRO (solo admin): 7 categorie ordinate.
     private fun showAltroMenu() {
-        val admin = SessionManager.isAdmin()
-        val items = if (admin)
-            arrayOf("Dashboard/Storico movimenti", "Approvazioni", "Controllo parentale", "Shop genitori", "MVC / Mevacoin", "Log app", "Impostazioni", "Aiuto")
-        else
-            arrayOf("Storico", "Le mie richieste", "Obiettivi", "Il mio dispositivo", "MVC / Mevacoin", "Log app", "Notifiche", "Impostazioni", "Aiuto")
+        val categories: List<Pair<String, List<Pair<String, (() -> Unit)?>>>> = listOf(
+            "CONTROLLO DIGITALE" to listOf(
+                "App installate" to { startActivity(Intent(this, DeviceStatusActivity::class.java)) },
+                "Tempo schermo" to { startActivity(Intent(this, DigitalWellbeingActivity::class.java)) },
+                "Limiti giornalieri" to { startActivity(Intent(this, SettingsActivity::class.java)) },
+                "Programmazione orari" to null,
+                "Modalità scuola" to null,
+                "Modalità sonno" to null,
+                "Modalità vacanza" to null,
+                "App consentite e bloccate" to null,
+                "Richieste di autorizzazione" to null,
+                "Protezione navigazione" to null
+            ),
+            "COMUNICAZIONI" to listOf(
+                "Chiamate audio" to { startActivity(Intent(this, CallRequestActivity::class.java)) },
+                "Videochiamate" to { startActivity(Intent(this, CallRequestActivity::class.java)) },
+                "Richieste di contatto" to null,
+                "Cronologia" to null,
+                "Comunicazioni familiari" to { startActivity(Intent(this, FamilyActivity::class.java)) },
+                "Ascolto ambientale autorizzato" to { startActivity(Intent(this, CallConsentActivity::class.java)) },
+                "Registro consensi e sessioni" to { startActivity(Intent(this, CallConsentActivity::class.java)) }
+            ),
+            "ATTIVITÀ E RICOMPENSE" to listOf(
+                "Creazione attività" to { startActivity(Intent(this, ActivitiesActivity::class.java)) },
+                "Attività ricorrenti" to null,
+                "Assegnazione figli" to { startActivity(Intent(this, ActivitiesActivity::class.java)) },
+                "Scadenze" to null,
+                "Approvazioni" to { startActivity(Intent(this, ApprovalsActivity::class.java)) },
+                "Rifiuti motivati" to null,
+                "Premi MVC" to { startActivity(Intent(this, RewardsActivity::class.java)) },
+                "Classifiche" to null,
+                "Storico" to { startActivity(Intent(this, MovementsActivity::class.java)) }
+            ),
+            "REGOLE FAMILIARI" to listOf(
+                "Regole generali" to null,
+                "Regole individuali" to null,
+                "Orari" to null,
+                "Limiti" to null,
+                "Autorizzioni" to null,
+                "Regole applicazioni" to null,
+                "Zone e uscite" to null,
+                "Eccezioni" to null
+            ),
+            "REPORT E INTELLIGENCE" to listOf(
+                "Report giornaliero" to null,
+                "Report settimanale" to null,
+                "Report mensile" to null,
+                "Tempo schermo" to { startActivity(Intent(this, DigitalWellbeingActivity::class.java)) },
+                "Utilizzo applicazioni" to { startActivity(Intent(this, DigitalWellbeingActivity::class.java)) },
+                "Andamento MVC" to { startActivity(Intent(this, MvcInfoActivity::class.java)) },
+                "Attività completate" to { startActivity(Intent(this, ActivitiesActivity::class.java)) },
+                "Eventi sicurezza" to { startActivity(Intent(this, AppLogActivity::class.java)) },
+                "Suggerimenti intelligenti" to null,
+                "Esportazione" to null
+            ),
+            "NOTIFICHE" to listOf(
+                "Richieste figli" to { startActivity(Intent(this, ApprovalsActivity::class.java)) },
+                "Avvisi GPS" to { startActivity(Intent(this, LocationSharingActivity::class.java)) },
+                "Sicurezza" to { startActivity(Intent(this, AppLogActivity::class.java)) },
+                "Richieste autorizzazione" to null,
+                "Attività da approvare" to { startActivity(Intent(this, ApprovalsActivity::class.java)) },
+                "Notifiche finanziarie" to null,
+                "Storico e preferenze" to { startActivity(Intent(this, AppLogActivity::class.java)) }
+            ),
+            "IMPOSTAZIONI" to listOf(
+                "Account" to null,
+                "Sicurezza e PIN" to { startActivity(Intent(this, SettingsActivity::class.java)) },
+                "Dispositivi" to { startActivity(Intent(this, DeviceStatusActivity::class.java)) },
+                "Privacy" to null,
+                "Consensi" to { startActivity(Intent(this, CallConsentActivity::class.java)) },
+                "Abbonamento" to null,
+                "Pagamenti" to null,
+                "Assistenza" to { startActivity(Intent(this, HelpActivity::class.java)) },
+                "FAQ" to { startActivity(Intent(this, HelpActivity::class.java)) }
+            )
+        )
+        val labels = categories.map { it.first }
         androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("Altro")
-            .setItems(items) { _, i ->
-                if (admin) when (i) {
-                    0 -> startActivity(Intent(this, MovementsActivity::class.java))
-                    1 -> startActivity(Intent(this, ApprovalsActivity::class.java))
-                    2 -> startActivity(Intent(this, ParentalControlActivity::class.java))
-                    3 -> startActivity(Intent(this, CommercialActivity::class.java))
-                    4 -> startActivity(Intent(this, MvcInfoActivity::class.java))
-                    5 -> startActivity(Intent(this, AppLogActivity::class.java))
-                    6 -> startActivity(Intent(this, SettingsActivity::class.java))
-                    7 -> startActivity(Intent(this, HelpActivity::class.java))
-                } else when (i) {
-                    0 -> startActivity(Intent(this, MovementsActivity::class.java))
-                    1 -> startActivity(Intent(this, ApprovalsActivity::class.java))
-                    2 -> startActivity(Intent(this, GoalsActivity::class.java))
-                    3 -> startActivity(Intent(this, DeviceStatusActivity::class.java))
-                    4 -> startActivity(Intent(this, MvcInfoActivity::class.java))
-                    5 -> startActivity(Intent(this, AppLogActivity::class.java))
-                    6 -> startActivity(Intent(this, SettingsActivity::class.java).putExtra("tab", "notifications"))
-                    7 -> startActivity(Intent(this, SettingsActivity::class.java))
-                    8 -> startActivity(Intent(this, HelpActivity::class.java))
-                }
+            .setTitle("ALTRO")
+            .setItems(labels.toTypedArray()) { _, i ->
+                val cat = categories[i].first
+                val entries = categories.first { it.first == cat }.second
+                androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle(cat)
+                    .setItems(entries.map { it.first }.toTypedArray()) { _, j ->
+                        entries[j].second?.invoke()
+                    }.setNegativeButton("Annulla", null).show()
             }.show()
     }
 

@@ -1,5 +1,6 @@
 package com.intelligame.bank
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
@@ -59,6 +60,7 @@ class FamilyActivity : BaseNavActivity() {
                         actions2.addView(smallBtn("🗑️ Rimuovi") { confirmDeleteChild(cid, name) })
                         card.addView(actions2)
                     }
+                    card.addView(smallBtn("👤 Profilo") { startActivity(Intent(this, ChildProfileActivity::class.java).putExtra("child_id", cid)) })
                     list.addView(card)
                 }
             }
