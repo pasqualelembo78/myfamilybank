@@ -117,6 +117,7 @@ class ParentalControlActivity : BaseNavActivity() {
         devicesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         locationBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         usageBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // Sezioni in ordine logico: chiamate → dispositivi → posizione → uso.
         root.addView(UiKit.section(this, "Chiamate recenti"))
         root.addView(UiKit.card(this, callsBox!!))
         root.addView(UiKit.section(this, "Dispositivi"))
@@ -125,14 +126,16 @@ class ParentalControlActivity : BaseNavActivity() {
         root.addView(UiKit.button(this, "📍 Apri mappa, cronologia, zone e notifiche GPS", "#3F51B5") {
             startActivity(Intent(this, LocationTrackingActivity::class.java))
         })
-        root.addView(UiKit.card(this, locationBox!!))
         root.addView(UiKit.button(this, "Aggiorna posizione", "#455A64") { loadLocations() })
+        root.addView(UiKit.card(this, locationBox!!))
+        root.addView(UiKit.section(this, "Uso app (dichiarato dal dispositivo)"))
+        root.addView(UiKit.card(this, usageBox!!))
+
+        // Azioni extra in fondo.
+        root.addView(UiKit.section(this, "Altro"))
         root.addView(UiKit.button(this, "📱 Digital Wellbeing (dashboard genitore)", "#6A1B9A") {
             startActivity(Intent(this, DigitalWellbeingActivity::class.java))
         })
-
-        root.addView(UiKit.section(this, "Uso app (dichiarato dal dispositivo)"))
-        root.addView(UiKit.card(this, usageBox!!))
 
         loadChildren(spinner)
     }
