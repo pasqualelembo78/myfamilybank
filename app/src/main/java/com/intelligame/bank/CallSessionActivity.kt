@@ -563,7 +563,7 @@ class CallSessionActivity : AppCompatActivity() {
         when {
             !startedMedia -> status("Preparazione media...")
             !iceConnected -> status("Connessione in corso (ICE...)")
-            callType == "ambient" && !remoteAudioReceived -> status("Connessione stabile, attesa traccia audio del figlio")
+            callType == "ambient" && role == "admin" && !remoteAudioReceived -> status("Connessione stabile, attesa traccia audio del figlio")
             else -> status("Connessa · Microfono attivo")
         }
     }
