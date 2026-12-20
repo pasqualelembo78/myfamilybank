@@ -33,6 +33,12 @@ class CallForegroundService : Service() {
             AppLog.e("CALL", "FGS avvio fallito: ${e.message}", e)
             stopSelf()
         }
+        // Il service possiede la sessione media (CallMediaSession):
+        // la crea dal call_id/call_type dell'intent e dal ruolo.
+        if (callId > 0) {
+            val role = if (SessionManager.isAdmin()) "admin" else "child"
+            CallMediaSession.start(this, callId, type, role)
+        }
         return START_NOT_STICKY
     }
 

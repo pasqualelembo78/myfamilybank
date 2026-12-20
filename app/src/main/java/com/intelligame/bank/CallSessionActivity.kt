@@ -34,22 +34,14 @@ class CallSessionActivity : AppCompatActivity() {
     private var audioMuted = false
     private var videoHidden = false
 
-    private var eglBase: EglBase? = null
-    private var pcFactory: PeerConnectionFactory? = null
-    private var pc: PeerConnection? = null
-    private var localVideoTrack: VideoTrack? = null
-    private var localAudioTrack: AudioTrack? = null
-    private var videoCapturer: CameraVideoCapturer? = null
     private var localRenderer: SurfaceViewRenderer? = null
     private var remoteRenderer: SurfaceViewRenderer? = null
+    private var sunkRemoteTracks = mutableListOf<VideoTrack>()
     private var startedMedia = false
     private var ended = false
-    private var offerCreated = false
     private var lastSignalId = 0
     private var maxSeconds = 300
     private var startedAtMs = 0L
-    private val pendingSignals = mutableListOf<JSONObject>()
-    private val pendingIce = mutableListOf<IceCandidate>()
     // Stato di connessione WebRTC: l'Admin non deve mostrare "Connessa"
     // prima di avere una connessione ICE stabile e, per le sessioni
     // ambientali (solo audio), di ricevere la traccia audio remota.
@@ -68,16 +60,6 @@ class CallSessionActivity : AppCompatActivity() {
             )
             factoryInitialized = true
         }
-
-        // Riferimenti della sessione media attiva, mantenuti in vita
-        // anche se l'activity CallSessionActivity viene distrutta
-        // (la sessione deve continuare; la notifica del service resta).
-        @Volatile var keptEglBase: EglBase? = null
-        @Volatile var keptPcFactory: PeerConnectionFactory? = null
-        @Volatile var keptPc: PeerConnection? = null
-        @Volatile var keptLocalAudioTrack: AudioTrack? = null
-        @Volatile var keptLocalVideoTrack: VideoTrack? = null
-        @Volatile var keptVideoCapturer: CameraVideoCapturer? = null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -269,10 +251,10 @@ class CallSessionActivity : AppCompatActivity() {
                             finishLater()
                             return@runOnUiThread
                         }
-                        pendingSignals.add(o)
+                        CallMediaSession.handleSignal(o)
                     }
-                    drainPendingSignals()
                 }
+                syncWebRTUI()
                 updateTimer()
             }
         }
@@ -288,234 +270,10 @@ class CallSessionActivity : AppCompatActivity() {
         if (callType != "ambient" || role == "child") {
             AppLog.i("CALL", "avvio CallForegroundService: callId=$callId type=$callType (role=$role)")
             CallForegroundService.start(this, callId, callType)
-        } else {
-            AppLog.i("CALL", "sessione ambient: admin non avvia CallForegroundService (solo ascolto)")
         }
-        thread {
-            try {
-                eglBase = EglBase.create()
-                ensureFactoryInitialized(applicationContext)
-                pcFactory = PeerConnectionFactory.builder()
-                    .setOptions(PeerConnectionFactory.Options())
-                    .setVideoEncoderFactory(DefaultVideoEncoderFactory(eglBase!!.eglBaseContext, true, true))
-                    .setVideoDecoderFactory(DefaultVideoDecoderFactory(eglBase!!.eglBaseContext))
-                    .createPeerConnectionFactory()
-
-                val iceServers = buildIceServers()
-                pc = pcFactory!!.createPeerConnection(
-                    PeerConnection.RTCConfiguration(iceServers).apply {
-                        sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-                    }, pcObserver
-                )
-                createLocalTracks()
-                pc?.let { conn ->
-                    if (callType == "ambient" && role == "admin") {
-                        // Receiver-only transceiver: the parent never opens or publishes its microphone.
-                        conn.addTransceiver(
-                            MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO,
-                            RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY)
-                        )
-                    } else {
-                        localAudioTrack?.let { conn.addTrack(it, listOf("ARDAMS")) }
-                    }
-                    localVideoTrack?.let { conn.addTrack(it, listOf("ARDAMS")) }
-                }
-                runOnUiThread {
-                    startedAtMs = System.currentTimeMillis()
-                    controlsBox?.visibility = View.VISIBLE
-                    refreshControlButtons()
-                    updateConnectionStatus()
-                }
-                if (role == "admin") makeOffer() else sendSignal("ready", "{}")
-                runOnUiThread { drainPendingSignals() }
-            } catch (e: Exception) {
-                runOnUiThread { status("Errore media: ${e.message}") }
-            }
-        }
-    }
-
-    private fun buildIceServers(): List<PeerConnection.IceServer> {
-        val out = mutableListOf<PeerConnection.IceServer>()
-        val res = ApiClient.get(this, "/calls/config")
-        if (res.ok) {
-            val arr = res.json().optJSONArray("iceServers")
-            if (arr != null) {
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    val rawUrls = o.opt("urls")
-                    val builder = if (rawUrls is org.json.JSONArray) {
-                        val urls = mutableListOf<String>()
-                        for (j in 0 until rawUrls.length()) urls.add(rawUrls.getString(j))
-                        PeerConnection.IceServer.builder(urls)
-                    } else {
-                        PeerConnection.IceServer.builder(listOf(o.optString("urls")))
-                    }
-                    if (o.has("username")) builder.setUsername(o.optString("username"))
-                    if (o.has("credential")) builder.setPassword(o.optString("credential"))
-                    out.add(builder.createIceServer())
-                }
-            }
-        }
-        if (out.isEmpty()) out.add(PeerConnection.IceServer.builder(listOf("stun:stun.l.google.com:19302")).createIceServer())
-        return out
-    }
-
-    private fun createLocalTracks() {
-        if (!(callType == "ambient" && role == "admin")) {
-            val audioSource = pcFactory!!.createAudioSource(MediaConstraints())
-            localAudioTrack = pcFactory!!.createAudioTrack("ARDAMSa0", audioSource)
-        }
-        if (callType == "video") {
-            val helper = SurfaceTextureHelper.create("CaptureThread", eglBase!!.eglBaseContext)
-            videoCapturer = createCameraCapturer()
-            val videoSource = pcFactory!!.createVideoSource(videoCapturer!!.isScreencast)
-            videoCapturer!!.initialize(helper, applicationContext, videoSource.capturerObserver)
-            videoCapturer!!.startCapture(640, 480, 24)
-            localVideoTrack = pcFactory!!.createVideoTrack("ARDAMSv0", videoSource)
-            runOnUiThread {
-                localRenderer = SurfaceViewRenderer(this).apply {
-                    init(eglBase!!.eglBaseContext, null)
-                    setMirror(true)
-                    setZOrderMediaOverlay(true)
-                }
-                localContainer?.addView(
-                    localRenderer,
-                    FrameLayout.LayoutParams(-1, -1)
-                )
-                localVideoTrack?.addSink(localRenderer)
-            }
-        }
-    }
-
-    private fun createCameraCapturer(): CameraVideoCapturer {
-        val enumerator = Camera2Enumerator(applicationContext)
-        val names = enumerator.deviceNames
-        names.firstOrNull { enumerator.isFrontFacing(it) }?.let { return enumerator.createCapturer(it, null) }
-        names.firstOrNull { !enumerator.isFrontFacing(it) }?.let { return enumerator.createCapturer(it, null) }
-        throw IllegalStateException("Nessuna fotocamera disponibile")
-    }
-
-    private val pcObserver = object : PeerConnection.Observer {
-        override fun onSignalingChange(p0: PeerConnection.SignalingState?) {}
-        override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
-            iceConnected = state?.name == "CONNECTED"
-            runOnUiThread {
-                if (iceConnected) updateConnectionStatus() else status("Connessione in corso: ${state?.name ?: "-"}")
-            }
-        }
-        override fun onIceConnectionReceivingChange(p0: Boolean) {}
-        override fun onIceGatheringChange(p0: PeerConnection.IceGatheringState?) {}
-        override fun onIceCandidate(candidate: IceCandidate?) {
-            if (candidate != null) {
-                val p = JSONObject()
-                    .put("sdpMid", candidate.sdpMid)
-                    .put("sdpMLineIndex", candidate.sdpMLineIndex)
-                    .put("candidate", candidate.sdp)
-                sendSignal("ice", p.toString())
-            }
-        }
-        override fun onIceCandidatesRemoved(p0: Array<out IceCandidate>?) {}
-        override fun onAddStream(p0: MediaStream?) {}
-        override fun onRemoveStream(p0: MediaStream?) {}
-        override fun onDataChannel(p0: DataChannel?) {}
-        override fun onRenegotiationNeeded() {}
-        override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
-            val track = receiver?.track() ?: return
-            if (track is AudioTrack) {
-                remoteAudioReceived = true
-                runOnUiThread { updateConnectionStatus() }
-            }
-            runOnUiThread {
-                if (track is VideoTrack) {
-                    if (remoteRenderer == null) {
-                        remoteRenderer = SurfaceViewRenderer(this@CallSessionActivity).apply { init(eglBase!!.eglBaseContext, null) }
-                        remoteContainer?.addView(remoteRenderer, FrameLayout.LayoutParams(-1, -1))
-                    }
-                    track.addSink(remoteRenderer)
-                }
-            }
-        }
-    }
-
-    private fun makeOffer() {
-        val conn = pc ?: return
-        if (offerCreated) return
-        offerCreated = true
-        val constraints = MediaConstraints().apply {
-            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
-            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", if (callType == "video") "true" else "false"))
-        }
-        conn.createOffer(object : SdpObserverAdapter() {
-            override fun onCreateSuccess(desc: SessionDescription?) {
-                if (desc == null) return
-                conn.setLocalDescription(object : SdpObserverAdapter() {
-                    override fun onSetSuccess() {
-                        sendSignal("offer", JSONObject().put("type", desc.type.canonicalForm()).put("sdp", desc.description).toString())
-                    }
-                }, desc)
-            }
-        }, constraints)
-    }
-
-    private fun createAnswer() {
-        val conn = pc ?: return
-        conn.createAnswer(object : SdpObserverAdapter() {
-            override fun onCreateSuccess(desc: SessionDescription?) {
-                if (desc == null) return
-                conn.setLocalDescription(object : SdpObserverAdapter() {
-                    override fun onSetSuccess() {
-                        sendSignal("answer", JSONObject().put("type", desc.type.canonicalForm()).put("sdp", desc.description).toString())
-                    }
-                }, desc)
-            }
-        }, MediaConstraints())
-    }
-
-    private fun drainPendingSignals() {
-        val conn = pc ?: return
-        val list = pendingSignals.toList()
-        pendingSignals.clear()
-        for (o in list) {
-            try {
-                when (o.optString("kind")) {
-                    "ready" -> if (role == "admin") makeOffer()
-                    "offer" -> {
-                        val desc = JSONObject(o.optString("payload"))
-                        val sdp = SessionDescription(SessionDescription.Type.fromCanonicalForm(desc.optString("type")), desc.optString("sdp"))
-                        conn.setRemoteDescription(object : SdpObserverAdapter() {
-                            override fun onSetSuccess() {
-                                drainPendingIce()
-                                createAnswer()
-                            }
-                        }, sdp)
-                    }
-                    "answer" -> {
-                        val desc = JSONObject(o.optString("payload"))
-                        val sdp = SessionDescription(SessionDescription.Type.fromCanonicalForm(desc.optString("type")), desc.optString("sdp"))
-                        conn.setRemoteDescription(object : SdpObserverAdapter() {
-                            override fun onSetSuccess() { drainPendingIce() }
-                        }, sdp)
-                    }
-                    "ice" -> {
-                        val p = JSONObject(o.optString("payload"))
-                        pendingIce.add(IceCandidate(p.optString("sdpMid"), p.optInt("sdpMLineIndex"), p.optString("candidate")))
-                        drainPendingIce()
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-    }
-
-    private fun drainPendingIce() {
-        val conn = pc ?: return
-        val list = pendingIce.toList()
-        pendingIce.clear()
-        for (c in list) try { conn.addIceCandidate(c) } catch (_: Exception) {}
-    }
-
-    private fun sendSignal(kind: String, payload: String, force: Boolean = false) {
-        if (ended && !force) return
-        thread { ApiClient.postJson(this, "/calls/$callId/signal", JSONObject().put("kind", kind).put("payload", payload)) }
+        // La sessione media (pc, track, ICE/SDP, segnali) è posseduta
+        // da CallMediaSession, creata anche dal CallForegroundService.
+        CallMediaSession.start(this, callId, callType, role)
     }
 
     private fun endCall(action: String) {
@@ -524,8 +282,9 @@ class CallSessionActivity : AppCompatActivity() {
             return
         }
         status("Chiusura sessione...")
-        sendSignal("hangup", "", force = true)
+        CallMediaSession.sendSignal("hangup", "", force = true)
         ended = true
+        CallMediaSession.dispose()
         thread {
             try { ApiClient.postJson(this, "/calls/$callId/respond", JSONObject().put("action", action)) } catch (_: Exception) {}
         }
@@ -534,21 +293,15 @@ class CallSessionActivity : AppCompatActivity() {
     }
 
     private fun cleanup() {
-        try { videoCapturer?.stopCapture() } catch (_: Exception) {}
-        try { videoCapturer?.dispose() } catch (_: Exception) {}
         try { localRenderer?.release() } catch (_: Exception) {}
         try { remoteRenderer?.release() } catch (_: Exception) {}
-        try { localAudioTrack?.dispose() } catch (_: Exception) {}
-        try { localVideoTrack?.dispose() } catch (_: Exception) {}
-        try { pc?.close() } catch (_: Exception) {}
-        try { pcFactory?.dispose() } catch (_: Exception) {}
-        try { eglBase?.release() } catch (_: Exception) {}
         CallForegroundService.stop(this)
     }
 
     private fun finishLater() {
         if (ended) return
         ended = true
+        CallMediaSession.dispose()
         cleanup()
         handler.postDelayed({ if (!isFinishing) finish() }, 1200)
     }
@@ -577,6 +330,51 @@ class CallSessionActivity : AppCompatActivity() {
             else -> status("Connessa · Microfono attivo")
         }
     }
+    /**
+     * Sincronizza lo stato di connessione UI con la sessione media
+     * (CallMediaSession) e adatta i renderer dei video ai track
+     * audio/video della sessione.
+     */
+    private fun syncWebRTUI() {
+        iceConnected = CallMediaSession.iceConnected
+        remoteAudioReceived = CallMediaSession.remoteAudioReceived
+        if (startedAtMs == 0L && CallMediaSession.startedMedia) {
+            startedAtMs = System.currentTimeMillis()
+            controlsBox?.visibility = View.VISIBLE
+            refreshControlButtons()
+            updateConnectionStatus()
+        }
+        // Renderer video locale (i track sono creati da CallMediaSession)
+        val lv = CallMediaSession.localVideoTrack
+        if (lv != null && localRenderer == null) {
+            val ctx = CallMediaSession.eglBase?.eglBaseContext
+            if (ctx != null) {
+                localRenderer = SurfaceViewRenderer(this).apply {
+                    init(ctx, null)
+                    setMirror(true)
+                    setZOrderMediaOverlay(true)
+                }
+                localContainer?.addView(localRenderer, FrameLayout.LayoutParams(-1, -1))
+                lv.addSink(localRenderer)
+            }
+        }
+        // Renderer video remoto e sink sui track remoti
+        for (track in CallMediaSession.remoteVideoTracks) {
+            if (remoteRenderer == null) {
+                val ctx = CallMediaSession.eglBase?.eglBaseContext
+                if (ctx == null) break
+                remoteRenderer = SurfaceViewRenderer(this).apply { init(ctx, null) }
+                remoteContainer?.addView(remoteRenderer, FrameLayout.LayoutParams(-1, -1))
+            }
+            val r = remoteRenderer ?: continue
+            if (!sunkRemoteTracks.contains(track)) {
+                track.addSink(r)
+                sunkRemoteTracks.add(track)
+            }
+        }
+        if (CallMediaSession.startedMedia) updateConnectionStatus()
+    }
+
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private fun actionBtn(label: String, color: String, onClick: () -> Unit) = TextView(this).apply {
@@ -616,7 +414,7 @@ class CallSessionActivity : AppCompatActivity() {
     }
 
     private fun toggleMute() {
-        val track = localAudioTrack ?: return
+        val track = CallMediaSession.localAudioTrack ?: return
         audioMuted = !audioMuted
         track.setEnabled(!audioMuted)
         refreshControlButtons()
@@ -624,7 +422,7 @@ class CallSessionActivity : AppCompatActivity() {
     }
 
     private fun toggleVideo() {
-        val track = localVideoTrack ?: return
+        val track = CallMediaSession.localVideoTrack ?: return
         videoHidden = !videoHidden
         track.setEnabled(!videoHidden)
         localContainer?.visibility = if (videoHidden) View.INVISIBLE else View.VISIBLE
@@ -633,26 +431,10 @@ class CallSessionActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        if (!ended) {
-            // La sessione è ancora attiva: trasferiamo i riferimenti
-            // (pc, factory, tracce) in una companion object cosi' la
-            // connessione WebRTC sopravvive alla chiusura dell'activity.
-            CallSessionActivity.Companion.keptEglBase = eglBase
-            CallSessionActivity.Companion.keptPcFactory = pcFactory
-            CallSessionActivity.Companion.keptPc = pc
-            CallSessionActivity.Companion.keptLocalAudioTrack = localAudioTrack
-            CallSessionActivity.Companion.keptLocalVideoTrack = localVideoTrack
-            CallSessionActivity.Companion.keptVideoCapturer = videoCapturer
-        } else {
-            cleanup()
-        }
+        // La sessione media è posseduta da CallMediaSession e continua
+        // dopo la chiusura di questa activity.
+        if (ended) cleanup()
         super.onDestroy()
     }
 
-    open class SdpObserverAdapter : SdpObserver {
-        override fun onCreateSuccess(p0: SessionDescription?) {}
-        override fun onSetSuccess() {}
-        override fun onCreateFailure(p0: String?) {}
-        override fun onSetFailure(p0: String?) {}
-    }
 }
