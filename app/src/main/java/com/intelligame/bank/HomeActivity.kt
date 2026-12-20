@@ -7,206 +7,383 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
-import android.widget.*
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.cardview.widget.CardView
-import org.json.JSONObject
 import kotlin.concurrent.thread
 
+/**
+ * Home dashboard shared by the user/admin product flavors.
+ * The layout intentionally uses the existing role and API infrastructure.
+ */
 class HomeActivity : BaseNavActivity() {
 
     override fun activeTab() = "Home"
-    private var balanceCents = 0
-    private var pendingApprovals = 0
-    private lateinit var balanceChip: TextView
+
     private lateinit var contentRoot: LinearLayout
+    private lateinit var balanceValue: TextView
+    private var balanceCents: Int = 0
+
+    private val pageBg = Color.parseColor("#0B1220")
+    private val surface = Color.parseColor("#121E30")
+    private val surfaceAlt = Color.parseColor("#18283D")
+    private val textMain = Color.parseColor("#F4F7FB")
+    private val textMuted = Color.parseColor("#9EADC0")
+    private val accent = Color.parseColor("#83A9FF")
+    private val green = Color.parseColor("#55D6A0")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!requireLogin()) return
 
-        val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor(UiKit.BG)) }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setBackgroundColor(pageBg)
+        }
         contentRoot = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(8), dp(14), dp(16))
+            setPadding(dp(18), dp(14), dp(18), dp(24))
         }
         scroll.addView(contentRoot)
         setContentView(scroll)
-        buildUi()
-        refresh()
+        buildDashboard()
+        refreshBalance()
     }
 
-    override fun onResume() { super.onResume(); if (SessionManager.isLoggedIn(this)) refresh() }
+    override fun onResume() {
+        super.onResume()
+        if (SessionManager.isLoggedIn(this) && ::balanceValue.isInitialized) refreshBalance()
+    }
 
-    private fun buildUi() {
+    private fun buildDashboard() {
         contentRoot.removeAllViews()
         val admin = SessionManager.isAdmin()
-        val owner = SessionManager.userName(this).ifBlank { "Famiglia" }
+        val owner = SessionManager.userName(this).ifBlank { if (admin) "Genitore" else "Ciao" }
+        val family = SessionManager.familyName(this).ifBlank { "La tua famiglia" }
 
+        // Brand header
         val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(-1, -2).also { it.bottomMargin = dp(8) }
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = matchWrap().apply { bottomMargin = dp(24) }
         }
-        header.addView(resourceChip("👤", owner, UiKit.ACCENT))
-        header.addView(spacer())
-        balanceChip = chipValue("💶", "…", UiKit.GREEN)
-        header.addView(balanceChip.parent as View)
-        header.addView(spacer())
-        header.addView(resourceChip(if (admin) "🛡️" else "🏠", if (admin) "Admin" else "User", if (admin) "#FFD700" else "#00BCD4"))
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        brand.addView(label("MYFAMILY", 19f, textMain, true))
+        brand.addView(label(if (admin) "CONTROLLO FAMILIARE" else "IL TUO SPAZIO", 9f, textMuted, true).apply {
+            letterSpacing = 1.3f
+            setPadding(0, dp(3), 0, 0)
+        })
+        header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
+        val notification = circleAction("N", accent) {
+            startActivity(Intent(this, SettingsActivity::class.java).putExtra("tab", "notifications"))
+        }
+        header.addView(notification)
         contentRoot.addView(header)
 
-        contentRoot.addView(TextView(this).apply {
-            text = if (admin) "📢  MyFamilyBank Admin · supervisione famiglia"
-                   else "📢  MyFamilyBank · La banca virtuale della famiglia"
-            textSize = 11f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.parseColor("#3F51B5"), Color.parseColor("#00BCD4"))).apply { cornerRadius = dp(8).toFloat() }
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).also { it.bottomMargin = dp(12) }
-        })
+        // Greeting
+        contentRoot.addView(label(if (admin) "Buongiorno, $owner" else "Ciao, $owner!", 24f, textMain, true))
+        contentRoot.addView(label(
+            if (admin) "Ecco la situazione della tua famiglia." else "Questo è il tuo spazio. Pronto a fare progressi?",
+            13f, textMuted, false
+        ).apply { setPadding(0, dp(5), 0, dp(20)) })
 
-        // Profile card (keeps original Home structure)
-        val avatarCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            setPadding(dp(16), dp(16), dp(16), dp(16))
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.parseColor("#1A0A33"), Color.parseColor("#0D0620"))).apply { cornerRadius = dp(16).toFloat() }
-            layoutParams = LinearLayout.LayoutParams(-1, -2).also { it.bottomMargin = dp(12) }
-            isClickable = true; isFocusable = true
-            setOnClickListener { startActivity(Intent(this@HomeActivity, SettingsActivity::class.java)) }
-        }
-        avatarCard.addView(TextView(this).apply { text = if (admin) "🛡️" else "👤"; textSize = 64f; gravity = Gravity.CENTER })
-        avatarCard.addView(TextView(this).apply {
-            text = owner; textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
-        })
-        avatarCard.addView(TextView(this).apply {
-            text = SessionManager.familyName(this@HomeActivity).ifBlank { if (admin) "Amministratore" else "Conto famiglia" }
-            textSize = 12f; setTextColor(Color.parseColor(UiKit.ACCENT)); gravity = Gravity.CENTER
-        })
-        contentRoot.addView(avatarCard)
-
-        // 2x2 grid (keeps original structure)
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(-1, -2).also { it.bottomMargin = dp(10) } }
-        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, -2).also { it.bottomMargin = dp(8) } }
-        if (admin) {
-            row1.addView(homeTile("👥", "FIGLI", "Profili e conti", "#3F51B5", "#1A237E") { startActivity(Intent(this, FamilyActivity::class.java)) })
-            row1.addView(spacerH(dp(8)))
-            row1.addView(homeTile("✅", "APPROVAZIONI", "Richieste in attesa", "#D32F2F", "#B71C1C") { startActivity(Intent(this, ApprovalsActivity::class.java)) })
-        } else {
-            row1.addView(homeTile("💳", "PORTAFOGLIO", "Saldo e movimenti", "#3F51B5", "#1A237E") { startActivity(Intent(this, AccountsActivity::class.java)) })
-            row1.addView(spacerH(dp(8)))
-            row1.addView(homeTile("🧹", "ATTIVITÀ", "Cosa puoi fare", "#00897B", "#004D40") { startActivity(Intent(this, ActivitiesActivity::class.java)) })
-        }
-        grid.addView(row1)
-        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        if (admin) {
-            row2.addView(homeTile("🧹", "ATTIVITÀ", "Crea e assegna", "#00897B", "#004D40") { startActivity(Intent(this, ActivitiesActivity::class.java)) })
-            row2.addView(spacerH(dp(8)))
-            row2.addView(homeTile("🎁", "PREMI", "Catalogo famiglia", "#6A1B9A", "#4A148C") { startActivity(Intent(this, RewardsActivity::class.java)) })
-        } else {
-            row2.addView(homeTile("🎁", "PREMI", "Richiedi un premio", "#6A1B9A", "#4A148C") { startActivity(Intent(this, RewardsActivity::class.java)) })
-            row2.addView(spacerH(dp(8)))
-            row2.addView(homeTile("🎯", "OBIETTIVI", "Risparmio", "#F57C00", "#E65100") { startActivity(Intent(this, GoalsActivity::class.java)) })
-        }
-        grid.addView(row2)
-        contentRoot.addView(grid)
-
-        // Quick row
-        val quickRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, -2).also { it.bottomMargin = dp(8) } }
-        if (admin) {
-            quickRow.addView(quickChip("💰", "Accredita", "#00C853") { startActivity(Intent(this, FamilyActivity::class.java).putExtra("action", "credit")) })
-            quickRow.addView(spacerH(dp(6)))
-            quickRow.addView(quickChip("⚠️", "Penalità", "#D32F2F") { startActivity(Intent(this, FamilyActivity::class.java).putExtra("action", "penalty")) })
-            quickRow.addView(spacerH(dp(6)))
-            quickRow.addView(quickChip("📈", "Storico", "#7E57C2") { startActivity(Intent(this, MovementsActivity::class.java)) })
-            quickRow.addView(spacerH(dp(6)))
-            quickRow.addView(quickChip("🎯", "Obiettivi", "#F57C00") { startActivity(Intent(this, GoalsActivity::class.java)) })
-        } else {
-            quickRow.addView(quickChip("📋", "Richieste", "#00BCD4") { startActivity(Intent(this, ApprovalsActivity::class.java)) })
-            quickRow.addView(spacerH(dp(6)))
-            quickRow.addView(quickChip("📈", "Storico", "#7E57C2") { startActivity(Intent(this, MovementsActivity::class.java)) })
-            quickRow.addView(spacerH(dp(6)))
-            quickRow.addView(quickChip("🔔", "Notifiche", "#FFD700") { startActivity(Intent(this, SettingsActivity::class.java).putExtra("tab", "notifications")) })
-            quickRow.addView(spacerH(dp(6)))
-            quickRow.addView(quickChip("❓", "Aiuto", "#00BCD4") { startActivity(Intent(this, HelpActivity::class.java)) })
-        }
-        contentRoot.addView(quickRow)
-
-        val quickRow2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, -2).also { it.bottomMargin = dp(8) } }
-        quickRow2.addView(quickChip("⚙️", "Impost.", "#666666") { startActivity(Intent(this, SettingsActivity::class.java)) })
-        quickRow2.addView(spacerH(dp(6)))
-        quickRow2.addView(quickChip("👥", "Famiglia", "#3F51B5") { startActivity(Intent(this, FamilyActivity::class.java)) })
-        quickRow2.addView(spacerH(dp(6)))
-        quickRow2.addView(quickChip(if (admin) "🛡️" else "📱", if (admin) "Controllo" else "Dispositivo", "#6A1B9A") {
-            startActivity(Intent(this, if (admin) ParentalControlActivity::class.java else DeviceStatusActivity::class.java))
-        })
-        quickRow2.addView(spacerH(dp(6)))
-        quickRow2.addView(quickChip("🏦", "Home", "#00BCD4") { refresh() })
-        contentRoot.addView(quickRow2)
-
-        val quickRow3 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, -2).also { it.bottomMargin = dp(8) } }
-        quickRow3.addView(quickChip("📄", "Log app", "#455A64") { startActivity(Intent(this, AppLogActivity::class.java)) })
-        quickRow3.addView(spacerH(dp(6)))
-        quickRow3.addView(spacer()); quickRow3.addView(spacer()); quickRow3.addView(spacer())
-        contentRoot.addView(quickRow3)
+        if (admin) buildAdminHome(family) else buildKidsHome()
     }
 
-    private fun refresh() {
+    private fun buildAdminHome(family: String) {
+        // Main financial overview
+        val balanceCard = panel(
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#203B61"), Color.parseColor("#172944"))),
+            padding = 20
+        )
+        balanceCard.addView(label("PANORAMICA FAMILIARE", 10f, Color.parseColor("#B8CBE5"), true).apply {
+            letterSpacing = 1.1f
+        })
+        balanceCard.addView(label(family, 17f, textMain, true).apply { setPadding(0, dp(8), 0, dp(16)) })
+        balanceCard.addView(label("Saldo complessivo MVC", 12f, Color.parseColor("#C4D2E5"), false))
+        balanceValue = label("…", 30f, Color.WHITE, true).apply {
+            setPadding(0, dp(3), 0, dp(12))
+        }
+        balanceCard.addView(balanceValue)
+        balanceCard.addView(actionPill("Apri gestione famiglia", true) {
+            startActivity(Intent(this, FamilyActivity::class.java))
+        })
+        contentRoot.addView(balanceCard)
+
+        sectionHeading("La tua famiglia", "Gestisci persone e dispositivi")
+        actionCard(
+            "Familiari e profili",
+            "Profili dei figli, conti e dispositivi collegati",
+            "01",
+            accent
+        ) { startActivity(Intent(this, FamilyActivity::class.java)) }
+
+        sectionHeading("Sicurezza e controllo", "Protezione e gestione digitale")
+        actionCard(
+            "Controllo parentale",
+            "Dispositivi, autorizzazioni e strumenti di protezione",
+            "02",
+            green
+        ) { startActivity(Intent(this, ParentalControlActivity::class.java)) }
+
+        sectionHeading("Attività e ricompense", "Organizza le attività della famiglia")
+        val pair = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = matchWrap().apply { bottomMargin = dp(10) }
+        }
+        pair.addView(compactAction("Attività", "Crea e assegna", "A", green) {
+            startActivity(Intent(this, ActivitiesActivity::class.java))
+        }, LinearLayout.LayoutParams(0, dp(112), 1f))
+        pair.addView(space(dp(10)))
+        pair.addView(compactAction("Premi", "Catalogo famiglia", "P", Color.parseColor("#D4A5FF")) {
+            startActivity(Intent(this, RewardsActivity::class.java))
+        }, LinearLayout.LayoutParams(0, dp(112), 1f))
+        contentRoot.addView(pair)
+
+        sectionHeading("Gestione economica", "Movimenti e obiettivi")
+        actionCard(
+            "Movimenti e storico",
+            "Consulta le operazioni dei portafogli",
+            "03",
+            Color.parseColor("#F2C879")
+        ) { startActivity(Intent(this, MovementsActivity::class.java)) }
+        actionCard(
+            "Obiettivi di risparmio",
+            "Visualizza e gestisci gli obiettivi",
+            "04",
+            Color.parseColor("#77C8D8")
+        ) { startActivity(Intent(this, GoalsActivity::class.java)) }
+
+        contentRoot.addView(label(
+            "MYFAMILY  •  Tutto quello che conta, in famiglia.",
+            10f, textMuted, false
+        ).apply { gravity = Gravity.CENTER; setPadding(0, dp(18), 0, dp(4)) })
+    }
+
+    private fun buildKidsHome() {
+        val balanceCard = panel(
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#354C91"), Color.parseColor("#253667"))),
+            padding = 20
+        )
+        balanceCard.addView(label("IL TUO PORTAFOGLIO", 10f, Color.parseColor("#D3DFFF"), true).apply {
+            letterSpacing = 1.2f
+        })
+        balanceCard.addView(label("Il tuo saldo", 14f, Color.parseColor("#E2E9FF"), false).apply {
+            setPadding(0, dp(14), 0, dp(2))
+        })
+        balanceValue = label("…", 34f, Color.WHITE, true).apply {
+            setPadding(0, 0, 0, dp(15))
+        }
+        balanceCard.addView(balanceValue)
+        balanceCard.addView(actionPill("Vai al portafoglio", false) {
+            startActivity(Intent(this, AccountsActivity::class.java))
+        })
+        contentRoot.addView(balanceCard)
+
+        sectionHeading("Cosa vuoi fare oggi?", "Le tue attività e i tuoi traguardi")
+        actionCard(
+            "Le mie attività",
+            "Scopri cosa puoi completare e i premi da guadagnare",
+            "A",
+            green
+        ) { startActivity(Intent(this, ActivitiesActivity::class.java)) }
+
+        val pair = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = matchWrap().apply { bottomMargin = dp(10) }
+        }
+        pair.addView(compactAction("Premi", "I premi disponibili", "P", Color.parseColor("#D4A5FF")) {
+            startActivity(Intent(this, RewardsActivity::class.java))
+        }, LinearLayout.LayoutParams(0, dp(112), 1f))
+        pair.addView(space(dp(10)))
+        pair.addView(compactAction("Obiettivi", "I tuoi risparmi", "O", Color.parseColor("#F2C879")) {
+            startActivity(Intent(this, GoalsActivity::class.java))
+        }, LinearLayout.LayoutParams(0, dp(112), 1f))
+        contentRoot.addView(pair)
+
+        sectionHeading("Tieni tutto sotto controllo", "Le informazioni del tuo account")
+        actionCard(
+            "I miei movimenti",
+            "Controlla entrate, uscite e premi ricevuti",
+            "M",
+            accent
+        ) { startActivity(Intent(this, MovementsActivity::class.java)) }
+        actionCard(
+            "Il mio dispositivo",
+            "Stato e informazioni del dispositivo collegato",
+            "D",
+            Color.parseColor("#77C8D8")
+        ) { startActivity(Intent(this, DeviceStatusActivity::class.java)) }
+
+        contentRoot.addView(label(
+            "Ogni piccolo passo è un grande progresso.",
+            11f, textMuted, false
+        ).apply { gravity = Gravity.CENTER; setPadding(0, dp(18), 0, dp(4)) })
+    }
+
+    private fun refreshBalance() {
         val admin = SessionManager.isAdmin()
         thread {
-            val bal = try {
+            val value = try {
                 if (admin) {
-                    val r = ApiClient.get(this, "/admin/stats")
-                    if (r.ok) r.json().optInt("total_balance_cents", 0) else -1
+                    val response = ApiClient.get(this, "/admin/stats")
+                    if (response.ok) response.json().optInt("total_balance_cents", 0) else -1
                 } else {
-                    val r = ApiClient.get(this, "/wallets")
-                    if (r.ok && r.arr().length() > 0) r.arr().getJSONObject(0).optInt("balance_cents", 0) else -1
+                    val response = ApiClient.get(this, "/wallets")
+                    if (response.ok && response.arr().length() > 0) {
+                        response.arr().getJSONObject(0).optInt("balance_cents", 0)
+                    } else -1
                 }
             } catch (_: Exception) { -1 }
+
             runOnUiThread {
-                if (bal >= 0) {
-                    balanceCents = bal
-                    balanceChip.text = SessionManager.fmtEuro(bal)
-                } else {
-                    balanceChip.text = "offline"
+                if (!isFinishing && ::balanceValue.isInitialized) {
+                    if (value >= 0) {
+                        balanceCents = value
+                        balanceValue.text = SessionManager.fmtEuro(value)
+                    } else {
+                        balanceValue.text = "Non disponibile"
+                    }
                 }
             }
         }
     }
 
-    // --- UI helpers (kept from original Home style) ---
-    private fun homeTile(emoji: String, title: String, subtitle: String, c1: String, c2: String, onClick: () -> Unit): CardView {
-        val card = CardView(this).apply { radius = dp(14).toFloat(); cardElevation = dp(4).toFloat(); layoutParams = LinearLayout.LayoutParams(0, dp(110), 1f) }
-        val inner = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.parseColor(c1), Color.parseColor(c2)))
-            setPadding(dp(10), dp(12), dp(10), dp(12)); isClickable = true; isFocusable = true; setOnClickListener { onClick() }
+    private fun sectionHeading(title: String, subtitle: String) {
+        val block = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(22), 0, dp(11))
         }
-        inner.addView(TextView(this).apply { text = emoji; textSize = 28f; gravity = Gravity.CENTER })
-        inner.addView(TextView(this).apply { text = title; textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; typeface = Typeface.create("sans-serif-black", Typeface.BOLD) })
-        inner.addView(TextView(this).apply { text = subtitle; textSize = 10f; setTextColor(Color.argb(180,255,255,255)); gravity = Gravity.CENTER })
-        card.addView(inner); return card
+        block.addView(label(title, 17f, textMain, true))
+        block.addView(label(subtitle, 11f, textMuted, false).apply { setPadding(0, dp(3), 0, 0) })
+        contentRoot.addView(block)
     }
-    private fun quickChip(emoji: String, label: String, colorHex: String, onClick: () -> Unit): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-        background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor(colorHex)) }
-        setPadding(dp(4), dp(10), dp(4), dp(10)); layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        isClickable = true; isFocusable = true; setOnClickListener { onClick() }
-        addView(TextView(this@HomeActivity).apply { text = emoji; textSize = 18f; gravity = Gravity.CENTER })
-        addView(TextView(this@HomeActivity).apply { text = label; textSize = 10f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD })
+
+    private fun actionCard(title: String, subtitle: String, marker: String, markerColor: Int, onClick: () -> Unit) {
+        val card = CardView(this).apply {
+            radius = dp(16).toFloat()
+            cardElevation = dp(1).toFloat()
+            useCompatPadding = false
+            setCardBackgroundColor(surface)
+            layoutParams = matchWrap().apply { bottomMargin = dp(9) }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(15), dp(15), dp(14), dp(15))
+        }
+        row.addView(markerCircle(marker, markerColor))
+        val text = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+        }
+        text.addView(label(title, 14f, textMain, true))
+        text.addView(label(subtitle, 11f, textMuted, false).apply { setPadding(0, dp(4), 0, 0) })
+        row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(label("›", 25f, textMuted, false))
+        card.addView(row)
+        contentRoot.addView(card)
     }
-    private fun resourceChip(emoji: String, value: String, colorHex: String): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-        background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#1A1030")); setStroke(dp(1), Color.parseColor(colorHex + "44")) }
-        setPadding(dp(8), dp(4), dp(10), dp(4))
-        addView(TextView(this@HomeActivity).apply { text = emoji; textSize = 12f })
-        addView(TextView(this@HomeActivity).apply { text = value; textSize = 11f; setTextColor(Color.parseColor(colorHex)); typeface = Typeface.DEFAULT_BOLD; setPadding(dp(4),0,0,0); tag = "val" })
+
+    private fun compactAction(title: String, subtitle: String, marker: String, markerColor: Int, onClick: () -> Unit): CardView {
+        val card = CardView(this).apply {
+            radius = dp(16).toFloat()
+            cardElevation = 0f
+            setCardBackgroundColor(surfaceAlt)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+        val inner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(13), dp(12), dp(12))
+        }
+        inner.addView(markerCircle(marker, markerColor))
+        inner.addView(label(title, 14f, textMain, true).apply { setPadding(0, dp(9), 0, dp(3)) })
+        inner.addView(label(subtitle, 10f, textMuted, false))
+        card.addView(inner)
+        return card
     }
-    private fun chipValue(emoji: String, value: String, colorHex: String): TextView {
-        val wrap = resourceChip(emoji, value, colorHex)
-        return wrap.getChildAt(1) as TextView
+
+    private fun panel(background: GradientDrawable, padding: Int): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(padding), dp(padding), dp(padding), dp(padding))
+            this.background = background.apply { cornerRadius = dp(22).toFloat() }
+            layoutParams = matchWrap().apply { bottomMargin = dp(3) }
+        }
+
+    private fun actionPill(text: String, light: Boolean, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            this.text = "$text   ›"
+            textSize = 12f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(if (light) Color.parseColor("#172944") else Color.parseColor("#253667"))
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.WHITE)
+            }
+            setPadding(dp(15), dp(10), dp(15), dp(10))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+
+    private fun markerCircle(marker: String, color: Int): TextView =
+        TextView(this).apply {
+            text = marker
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(color)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.argb(28, Color.red(color), Color.green(color), Color.blue(color)))
+                setStroke(dp(1), Color.argb(65, Color.red(color), Color.green(color), Color.blue(color)))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38))
+        }
+
+    private fun circleAction(text: String, color: Int, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            this.text = text
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(color)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(surfaceAlt)
+                setStroke(dp(1), Color.parseColor("#2B3C54"))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+
+    private fun label(text: String, size: Float, color: Int, bold: Boolean): TextView =
+        TextView(this).apply {
+            this.text = text
+            textSize = size
+            setTextColor(color)
+            if (bold) typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        }
+
+    private fun space(width: Int): View = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(width, 1)
     }
-    private fun spacer() = View(this).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }
-    private fun spacerH(w: Int) = View(this).apply { layoutParams = LinearLayout.LayoutParams(w, 1) }
+
+    private fun matchWrap() = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT
+    )
 }
