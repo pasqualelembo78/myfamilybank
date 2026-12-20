@@ -22,7 +22,8 @@ Da completare **prima** di presentare le app (Admin e User) a Google Play Consol
 1. App ID di produzione nel manifest: `ca-app-pub-2572171530354182~9302575563`.
 2. ID unità (banner/rewarded/interstitial) in `AdMobManager.kt`: banner `ca-app-pub-2572171530354182/4554837884`, rewarded `ca-app-pub-2572171530354182/3364366528`, interstitial `ca-app-pub-2572171530354182/4171694505`.
 3. Per pubblico minorenne: configurare la policy child-directed di AdMob e verificare l'età.
-4. Banner: implementare l'inflazione del `BannerView` quando disponibile nelle dipendenze.
+4. Banner: inflato in fondo a ogni pagina da `AdMobBanner`. Per verificare il disegno usare **Impostazioni → Diagnosi annunci → Usa annunci di test Google**, riavviare l'app, poi disattivare prima del rilascio.
+5. Se il log mostra `code=3 No fill` con le unità di produzione, è normale finché l'app non è pubblicata: Google non serve annunci ad app non rilasciate.
 
 ## D. Family Premium / Google Play Billing
 1. Configurare merchant account e prodotti di billing (Piano mensile/annuale).

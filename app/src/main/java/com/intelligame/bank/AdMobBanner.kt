@@ -34,15 +34,20 @@ object AdMobBanner {
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
-                adUnitId = AdMobManager.TEST_BANNER_UNIT
+                adUnitId = AdMobManager.bannerUnit(context)
                 AppLog.i(TAG, "AdView creato, unit=$adUnitId")
 
-                val adaptive = AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(context, 50)
+                // getCurrentOrientationAnchoredAdaptiveBannerAdSize prende come
+                // parametro la LARGHEZZA in dp, non l'altezza: passare 50 creava
+                // un banner 50x50 dp praticamente invisibile.
+                val metrics = context.resources.displayMetrics
+                val widthDp = (metrics.widthPixels / metrics.density).toInt().coerceAtLeast(320)
+                val adaptive = AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(context, widthDp)
                 val size = if (adaptive != null) {
-                    AppLog.i(TAG, "AdSize adattiva: ${adaptive.width}x${adaptive.height} dp (fullWidth=${adaptive.isFullWidth})")
+                    AppLog.i(TAG, "AdSize adattiva: larghezza=${widthDp}dp -> ${adaptive.width}x${adaptive.height} dp (fullWidth=${adaptive.isFullWidth})")
                     adaptive
                 } else {
-                    AppLog.w(TAG, "AdSize adattiva NULL -> fallback AdSize.BANNER (320x50 dp)")
+                    AppLog.w(TAG, "AdSize adattiva NULL per larghezza=${widthDp}dp -> fallback AdSize.BANNER (320x50 dp)")
                     AdSize.BANNER
                 }
                 setAdSize(size)

@@ -39,6 +39,26 @@ object AdMobManager {
     const val TEST_REWARDED_UNIT = "ca-app-pub-2572171530354182/3364366528"
     const val TEST_INTERSTITIAL_UNIT = "ca-app-pub-2572171530354182/4171694505"
 
+    // Unità di test pubbliche Google, usate solo se l'interruttore di
+    // diagnosi in Impostazioni è attivo (da disattivare in produzione).
+    private const val GOOGLE_TEST_BANNER = "ca-app-pub-3940256099942544/6300978111"
+    private const val GOOGLE_TEST_REWARDED = "ca-app-pub-3940256099942544/5575463023"
+    private const val GOOGLE_TEST_INTERSTITIAL = "ca-app-pub-3940256099942544/1033173712"
+    private const val PREFS_ADS = "admob_debug"
+    private const val KEY_USE_TEST = "use_test_ads"
+
+    fun useTestAds(context: Context): Boolean =
+        context.getSharedPreferences(PREFS_ADS, Context.MODE_PRIVATE).getBoolean(KEY_USE_TEST, false)
+
+    fun setUseTestAds(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_ADS, Context.MODE_PRIVATE).edit().putBoolean(KEY_USE_TEST, enabled).apply()
+        AppLog.i(TAG, "Modalità annunci di test ${if (enabled) "ATTIVATA" else "DISATTIVATA"}")
+    }
+
+    fun bannerUnit(context: Context): String = if (useTestAds(context)) GOOGLE_TEST_BANNER else TEST_BANNER_UNIT
+    fun rewardedUnit(context: Context): String = if (useTestAds(context)) GOOGLE_TEST_REWARDED else TEST_REWARDED_UNIT
+    fun interstitialUnit(context: Context): String = if (useTestAds(context)) GOOGLE_TEST_INTERSTITIAL else TEST_INTERSTITIAL_UNIT
+
     @Volatile private var initialized = false
 
     /** Inizializzazione una sola volta dell'SDK Google Mobile Ads. */
@@ -71,8 +91,9 @@ object AdMobManager {
 
     fun showRewarded(context: Context, activity: Activity?, onReward: (() -> Unit)?, onUnavailable: (() -> Unit)?) {
         ensureInitialized(context)
-        AppLog.i(TAG, "Rewarded load richiesto: unit=$TEST_REWARDED_UNIT")
-        RewardedAd.load(context, TEST_REWARDED_UNIT, request(), object : RewardedAdLoadCallback() {
+        val unit = rewardedUnit(context)
+        AppLog.i(TAG, "Rewarded load richiesto: unit=$unit")
+        RewardedAd.load(context, unit, request(), object : RewardedAdLoadCallback() {
             override fun onAdLoaded(ad: RewardedAd) {
                 AppLog.i(TAG, "Rewarded caricato, visualizzazione richiesta")
                 ad.setFullScreenContentCallback(object : FullScreenContentCallback() {
@@ -108,8 +129,9 @@ object AdMobManager {
 
     fun showInterstitial(context: Context, activity: Activity?, onDismiss: (() -> Unit)?) {
         ensureInitialized(context)
-        AppLog.i(TAG, "Interstitial load richiesto: unit=$TEST_INTERSTITIAL_UNIT")
-        InterstitialAd.load(context, TEST_INTERSTITIAL_UNIT, request(), object : InterstitialAdLoadCallback() {
+        val unit = interstitialUnit(context)
+        AppLog.i(TAG, "Interstitial load richiesto: unit=$unit")
+        InterstitialAd.load(context, unit, request(), object : InterstitialAdLoadCallback() {
             override fun onAdLoaded(ad: InterstitialAd) {
                 AppLog.i(TAG, "Interstitial caricato, visualizzazione richiesta")
                 ad.setFullScreenContentCallback(object : FullScreenContentCallback() {

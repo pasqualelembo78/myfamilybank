@@ -39,15 +39,39 @@ open class BaseNavActivity : AppCompatActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
+            // Evita che qualsiasi figlio (es. la WebView interna dell'annuncio)
+            // venga disegnato fuori dai propri limiti e finisca sopra il contenuto.
+            clipChildren = true
+            clipToPadding = true
         }
+
+        // Regione dedicate al contenuto: tutto lo spazio che rimane sopra
+        // banner e barra di navigazione. Il padding inferiore fa terminare
+        // le icone/scroll prima del banner, non sotto di esso.
         val contentWrapper = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            clipChildren = true
+            clipToPadding = true
+            setBackgroundColor(Color.parseColor(UiKit.BG))
         }
         view?.let { contentWrapper.addView(it) }
         shell.addView(contentWrapper)
+
         // Banner pubblicitario in fondo (sopra la barra di navigazione),
-        // presente in ogni pagina dell'app (admin e user).
-        shell.addView(AdMobBanner.createSmall(this))
+        // dentro un contenitore con sfondo opaco: nessun contenuto può
+        // "affiorare" sotto l'annuncio.
+        val bannerHolder = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setBackgroundColor(Color.parseColor(UiKit.BG))
+            clipChildren = true
+            addView(AdMobBanner.createSmall(this@BaseNavActivity))
+        }
+        shell.addView(bannerHolder)
+
         bottomNavView = buildBottomNav()
         shell.addView(bottomNavView)
         super.setContentView(shell)
@@ -55,9 +79,25 @@ open class BaseNavActivity : AppCompatActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         ViewCompat.setOnApplyWindowInsetsListener(shell) { _, insets ->
             val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            contentWrapper.setPadding(0, sys.top, 0, 0)
+            // 12dp di spazio libero tra la fine del contenuto scrollabile e il banner.
+            contentWrapper.setPadding(0, sys.top, 0, dp(12))
             bottomNavView?.setPadding(0, dp(4), 0, dp(6) + sys.bottom)
             insets
+        }
+
+        // Diagnosi geometrica: verifica che contenuto, banner e nav non si sovrappongano.
+        shell.post {
+            val contentBottom = contentWrapper.top + contentWrapper.height - contentWrapper.paddingBottom
+            val bannerTop = bannerHolder.top
+            val bannerBottom = bannerHolder.bottom
+            val navTop = bottomNavView?.top ?: -1
+            AppLog.i(
+                "LAYOUT",
+                "${this.javaClass.simpleName}: contentBottom=$contentBottom bannerTop=$bannerTop " +
+                    "bannerBottom=$bannerBottom navTop=$navTop " +
+                    "gapContenutoBanner=${bannerTop - contentBottom} " +
+                    "sovrapposizione=${if (contentBottom > bannerTop) "SI" else "NO"}"
+            )
         }
     }
 

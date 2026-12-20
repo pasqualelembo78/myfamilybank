@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.widget.*
+import androidx.appcompat.widget.SwitchCompat
 import org.json.JSONObject
 import kotlin.concurrent.thread
 
@@ -104,6 +105,29 @@ class SettingsActivity : BaseNavActivity() {
             startActivity(Intent(this, LoginActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK })
             finish()
         })
+
+        body.addView(UiKit.section(this, "Diagnosi annunci (solo sviluppo)"))
+        val testAdsSwitch = SwitchCompat(this).apply {
+            isChecked = AdMobManager.useTestAds(this@SettingsActivity)
+        }
+        val testAdsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(TextView(this@SettingsActivity).apply {
+                text = "Usa annunci di test Google"
+                textSize = 13f; setTextColor(Color.WHITE)
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            })
+            addView(testAdsSwitch)
+        }
+        body.addView(UiKit.card(this, testAdsRow, TextView(this).apply {
+            text = "Attiva per verificare che il banner compaia con le unità di test di Google. Riavvia l'app. Disattiva prima della pubblicazione."
+            textSize = 11f; setTextColor(Color.parseColor("#FFCC80"))
+            setPadding(0, UiKit.dp(this@SettingsActivity, 6), 0, 0)
+        }))
+        testAdsSwitch.setOnCheckedChangeListener { _, checked ->
+            AdMobManager.setUseTestAds(this, checked)
+        }
 
         body.addView(UiKit.section(this, "Info"))
         body.addView(UiKit.card(this,
