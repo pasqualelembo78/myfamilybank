@@ -17,6 +17,8 @@ class SplashActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         AppLog.install(this)
         SessionManager.init(this)
+        // AdMob: inizializzazione SDK una sola volta, tracciata in AppLog
+        AdMobManager.ensureInitialized(this)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
