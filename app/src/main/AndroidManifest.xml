@@ -67,6 +67,11 @@
         <activity android:name=".LocationSharingActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".LocationHistoryActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".AppLogActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".AdminSafetyActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".AdminBankActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".KidsSafetyActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".KidsProfileActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".ChildProfileActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".CallRequestActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".CallSessionActivity" android:exported="false" android:screenOrientation="portrait" android:configChanges="orientation|screenSize|keyboardHidden" />
         <service
