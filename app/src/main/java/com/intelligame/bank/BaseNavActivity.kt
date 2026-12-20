@@ -85,20 +85,26 @@ open class BaseNavActivity : AppCompatActivity() {
             insets
         }
 
-        // Diagnosi geometrica: verifica che contenuto, banner e nav non si sovrappongano.
-        shell.post {
-            val contentBottom = contentWrapper.top + contentWrapper.height - contentWrapper.paddingBottom
-            val bannerTop = bannerHolder.top
-            val bannerBottom = bannerHolder.bottom
-            val navTop = bottomNavView?.top ?: -1
-            AppLog.i(
-                "LAYOUT",
-                "${this.javaClass.simpleName}: contentBottom=$contentBottom bannerTop=$bannerTop " +
-                    "bannerBottom=$bannerBottom navTop=$navTop " +
-                    "gapContenutoBanner=${bannerTop - contentBottom} " +
-                    "sovrapposizione=${if (contentBottom > bannerTop) "SI" else "NO"}"
-            )
-        }
+        // Diagnosi geometrica: primo controllo subito (banner ancora alto 0)
+        // e secondo controllo dopo 6s, quando l'annuncio è stato caricato e
+        // il banner ha raggiunto la sua altezza definitiva (~168px).
+        shell.post { logLayout("iniziale", contentWrapper, bannerHolder) }
+        shell.postDelayed({ logLayout("dopo-annuncio", contentWrapper, bannerHolder) }, 6000L)
+    }
+
+    private fun logLayout(fase: String, contentWrapper: FrameLayout, bannerHolder: LinearLayout) {
+        val contentBottom = contentWrapper.top + contentWrapper.height - contentWrapper.paddingBottom
+        val bannerTop = bannerHolder.top
+        val bannerBottom = bannerHolder.bottom
+        val navTop = bottomNavView?.top ?: -1
+        AppLog.i(
+            "LAYOUT",
+            "${this.javaClass.simpleName} [$fase]: bannerAltezza=${bannerHolder.height} " +
+                "contentBottom=$contentBottom bannerTop=$bannerTop " +
+                "bannerBottom=$bannerBottom navTop=$navTop " +
+                "gapContenutoBanner=${bannerTop - contentBottom} " +
+                "sovrapposizione=${if (contentBottom > bannerTop) "SI" else "NO"}"
+        )
     }
 
     override fun setContentView(layoutResID: Int) {
