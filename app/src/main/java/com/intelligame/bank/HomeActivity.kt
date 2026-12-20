@@ -128,7 +128,6 @@ class HomeActivity : BaseNavActivity() {
             quickRow.addView(spacerH(dp(6)))
             quickRow.addView(quickChip("📈", "Storico", "#7E57C2") { startActivity(Intent(this, MovementsActivity::class.java)) })
             quickRow.addView(spacerH(dp(6)))
-            quickRow.addView(quickChip("🎯", "Obiettivi", "#F57C00") { startActivity(Intent(this, GoalsActivity::class.java)) })
         } else {
             quickRow.addView(quickChip("📋", "Richieste", "#00BCD4") { startActivity(Intent(this, ApprovalsActivity::class.java)) })
             quickRow.addView(spacerH(dp(6)))

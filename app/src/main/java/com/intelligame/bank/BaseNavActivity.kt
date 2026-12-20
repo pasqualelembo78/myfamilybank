@@ -177,7 +177,7 @@ open class BaseNavActivity : AppCompatActivity() {
     private fun showAltroMenu() {
         val admin = SessionManager.isAdmin()
         val items = if (admin)
-            arrayOf("Dashboard/Storico movimenti", "Approvazioni", "Obiettivi", "Controllo parentale", "Shop genitori", "MVC / Mevacoin", "Log app", "Impostazioni", "Aiuto")
+            arrayOf("Dashboard/Storico movimenti", "Approvazioni", "Controllo parentale", "Shop genitori", "MVC / Mevacoin", "Log app", "Impostazioni", "Aiuto")
         else
             arrayOf("Storico", "Le mie richieste", "Obiettivi", "Il mio dispositivo", "MVC / Mevacoin", "Log app", "Notifiche", "Impostazioni", "Aiuto")
         androidx.appcompat.app.AlertDialog.Builder(this)
@@ -186,13 +186,12 @@ open class BaseNavActivity : AppCompatActivity() {
                 if (admin) when (i) {
                     0 -> startActivity(Intent(this, MovementsActivity::class.java))
                     1 -> startActivity(Intent(this, ApprovalsActivity::class.java))
-                    2 -> startActivity(Intent(this, GoalsActivity::class.java))
-                    3 -> startActivity(Intent(this, ParentalControlActivity::class.java))
-                    4 -> startActivity(Intent(this, CommercialActivity::class.java))
-                    5 -> startActivity(Intent(this, MvcInfoActivity::class.java))
-                    6 -> startActivity(Intent(this, AppLogActivity::class.java))
-                    7 -> startActivity(Intent(this, SettingsActivity::class.java))
-                    8 -> startActivity(Intent(this, HelpActivity::class.java))
+                    2 -> startActivity(Intent(this, ParentalControlActivity::class.java))
+                    3 -> startActivity(Intent(this, CommercialActivity::class.java))
+                    4 -> startActivity(Intent(this, MvcInfoActivity::class.java))
+                    5 -> startActivity(Intent(this, AppLogActivity::class.java))
+                    6 -> startActivity(Intent(this, SettingsActivity::class.java))
+                    7 -> startActivity(Intent(this, HelpActivity::class.java))
                 } else when (i) {
                     0 -> startActivity(Intent(this, MovementsActivity::class.java))
                     1 -> startActivity(Intent(this, ApprovalsActivity::class.java))

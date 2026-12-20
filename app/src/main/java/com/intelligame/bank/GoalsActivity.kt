@@ -91,11 +91,23 @@ class GoalsActivity : BaseNavActivity() {
         val editing = g != null
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
         val name = EditText(this).apply { hint = "Nome obiettivo (es. Gioco nuovo)"; if (g != null) setText(g.optString("name")) }
+        // L'utente puo' scegliere l'unita' del traguardo: MVC oppure EUR.
+        var unit = "MVC"
+        val units = arrayOf("MVC", "EUR")
+        val unitSpinner = Spinner(this)
+        unitSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, units)
+        unitSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: android.view.View?, pos: Int, id: Long) { unit = units[pos] }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+        val unitLabel = TextView(this).apply { text = "Misura"; setTextColor(Color.parseColor(UiKit.TEXT_DIM)) }
+        layout.addView(name); layout.addView(unitLabel); layout.addView(unitSpinner)
         val target = EditText(this).apply {
-            hint = "Obiettivo MVC (es. 3000)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = if (unit == "MVC") "Obiettivo MVC (es. 3000)" else "Obiettivo EUR (es. 30)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
             if (g != null) setText(g.optInt("target_cents", 0).toString())
         }
-        layout.addView(name); layout.addView(target)
+        layout.addView(target)
 
         var selectedChildId = if (editing) g!!.optInt("child_id", 0) else SessionManager.childId(this)
         if (SessionManager.isAdmin() && members.isNotEmpty()) {
@@ -119,10 +131,13 @@ class GoalsActivity : BaseNavActivity() {
             .setTitle(if (editing) "Modifica obiettivo" else "Nuovo obiettivo")
             .setView(layout)
             .setPositiveButton(if (editing) "Salva" else "Crea") { _, _ ->
-                val mvc = target.text.toString().toIntOrNull()
-                if (name.text.isBlank() || mvc == null || mvc <= 0) { toast("Dati non validi"); return@setPositiveButton }
+                val raw = target.text.toString().trim()
+                val mvc = if (unit == "MVC") raw.toIntOrNull() else null
+                val eur = if (unit == "EUR") raw.toFloatOrNull() else null
+                if (name.text.isBlank() || (mvc == null && eur == null) || (mvc != null && mvc <= 0) || (eur != null && eur <= 0)) { toast("Dati non validi"); return@setPositiveButton }
                 if (selectedChildId <= 0) { toast("Nessun profilo figlio selezionato"); return@setPositiveButton }
-                val p = JSONObject().put("name", name.text.toString().trim()).put("target_mvc", mvc)
+                val p = JSONObject().put("name", name.text.toString().trim())
+                if (mvc != null) p.put("target_mvc", mvc) else p.put("target_eur", eur)
                 if (SessionManager.isAdmin()) p.put("child_id", selectedChildId)
                 if (editing) {
                     doAsync({ ApiClient.patchJson(this, "/savings-goals/${g!!.optInt("id")}", p) }) { r ->
