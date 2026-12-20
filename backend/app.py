@@ -3520,6 +3520,21 @@ def wb_installed(payload: InstalledIn, db: Session = Depends(get_db), auth: Auth
     return {"ok": True, "added": added}
 
 
+@app.post("/wb/installed/sync")
+def sync_installed(payload: InstalledIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    child = require_own_child(db, auth, payload.child_id)
+    packages = []
+    for p in payload.packages:
+        p = (p or "").strip()
+        if p:
+            packages.append(p[:200])
+    db.execute(delete(InstalledApp).where(InstalledApp.child_id == child.id))
+    for p in packages:
+        db.add(InstalledApp(family_id=auth.family_id, child_id=child.id, package_name=p))
+    db.commit()
+    return {"ok": True, "installed": len(packages)}
+
+
 @app.get("/admin/wb/installed")
 def list_installed(child_id: int | None = None, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
     ids = visible_child_ids(db, auth)
