@@ -22,14 +22,16 @@ Il sistema è diviso in due parti che già convivono nel progetto:
 
 Endpoint principali (tutto autenticato via Bearer JWT):
 
-- `GET /wb/state?child_id=` — stato figlio: utilizzo totale, app con limite,
-  `blocked_now`, programmi programmati, blocchi remoti, superazioni.
+- `GET /wb/state?child_id=` — stato figlio: utilizzo totale, **tutte le app
+  installate** (anche quelle senza dati di uso, con `minutes: 0`), limite e
+  flag `blocked` per ogni app, `blocked_now`, programmi programmati,
+  blocchi remoti, superazioni.
 - `POST /wb/installed` — registra le app installate dal dispositivo figlio.
 - `POST /usage` — il dispositivo figlio invia i dati di utilizzo (già esistente);
   a ogni report l'backend valuta i limiti e registra i superamenti.
 - `GET /admin/wb/dashboard/{child_id}?days=7` — tempo totale giornaliero,
   classifica app, confronto giorni, storico superamenti.
-- `GET/POST/PATCH/DELETE /admin/wb/app-limits[/{id}]` — limite giornaliero per app.
+- `GET/POST/PATCH/DELETE /admin/wb/app-limits[/{id}]` — limite giornaliero per app; `start_minute`/`end_minute` opzionali fissano la finestra oraria in cui il limite è attivo (fuori finestra il limite per app non entra in vigore).
 - `GET/POST/PATCH/DELETE /admin/wb/time-blocks[/{id}][/{id}/exceptions]` — fasce orarie e eccezioni.
 - `GET/POST/PATCH/DELETE /admin/wb/remote-blocks[/{id}]` — blocchi remoti per app.
 - `GET/POST/PATCH/DELETE /admin/wb/device-blocks[/{id}][/{id}/exceptions]` — blocco temporaneo del dispositivo e funzioni essenziali/emergenza.
@@ -40,7 +42,8 @@ Endpoint principali (tutto autenticato via Bearer JWT):
    con `UsageStatsManager.queryAndAggregateUsageStats` e invia i dati al backend.
 2. Al report (`POST /usage`) l'backend calcola totale giornaliera e per app,
    con i limiti (`DeviceRule.daily_limit_minutes` per il totale, `AppUsageLimit`
-   per ogni app).
+   per ogni app; un limite per app con finestra opzionale è attivo solo dentro
+   `[start_minute, end_minute)`).
 3. Superamento del limite → record `UsageBreach` (una sola volta per giorno),
    blocco dell'app (per il limite per app) e notifica ai genitori e al figlio.
 4. Avvicinamento al limite (>= 80%) → warning nella risposta `/wb/state`.

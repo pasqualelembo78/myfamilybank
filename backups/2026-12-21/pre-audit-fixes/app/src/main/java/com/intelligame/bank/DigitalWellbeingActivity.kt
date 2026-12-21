@@ -171,25 +171,18 @@ class DigitalWellbeingActivity : BaseNavActivity() {
         val box = usageBox ?: return
         val cid = selectedChildId
         if (cid <= 0) { box.addView(UiKit.row(this, "Seleziona un figlio")); return }
-        doAsync({ ApiClient.get(this, "/admin/wb/dashboard/$cid?days=7") }) { r ->
+        doAsync({ ApiClient.get(this, "/wb/state?child_id=$cid") }) { r ->
             box.removeAllViews()
             if (!r.ok) { box.addView(UiKit.row(this, "Errore", r.message())); return@doAsync }
             val d = r.json()
-            box.addView(UiKit.row(this, "Totale oggi", "${d.optInt("today_total_minutes", 0)} min (limite ${d.optInt("today_limit_minutes", 0)} min)"))
-            val top = d.optJSONArray("top_apps")
-            if (top != null) for (i in 0 until top.length()) {
-                val t = top.getJSONObject(i)
-                box.addView(UiKit.row(this, t.optString("package_name", "-"), "${t.optInt("minutes", 0)} min"))
-            }
-            val daily = d.optJSONArray("daily")
-            if (daily != null) for (i in 0 until daily.length()) {
-                val x = daily.getJSONObject(i)
-                box.addView(UiKit.row(this, x.optString("day", ""), "${x.optInt("total_minutes", 0)} min"))
-            }
-            val b = d.optJSONArray("breaches")
-            if (b != null) for (i in 0 until b.length()) {
-                val x = b.getJSONObject(i)
-                box.addView(UiKit.row(this, "Superamento limite", "${x.optString("kind", "")} ${x.optString("package_name", "")}"))
+            box.addView(UiKit.row(this, "Totale oggi", "${d.optInt("total_minutes", 0)} min (limite ${d.optInt("total_limit_minutes", 0)} min)"))
+            val a = d.optJSONArray("apps")
+            if (a == null) return@doAsync
+            for (i in 0 until a.length()) {
+                val x = a.getJSONObject(i)
+                val label = "${x.optString("package_name", "-")} · ${x.optInt("minutes", 0)} min (limite ${x.optInt("limit_minutes", 0)})"
+                val extra = if (x.optBoolean("blocked", false)) " ❌ bloccata" else ""
+                box.addView(UiKit.row(this, label, extra))
             }
         }
     }
@@ -239,7 +232,10 @@ class DigitalWellbeingActivity : BaseNavActivity() {
                     }
                 })
                 box.addView(row)
-                box.addView(UiKit.row(this, pkg, "${lim} min"))
+                val win = if (o.optInt("start_minute") > 0 || o.optInt("end_minute") > 0) {
+                    " · finestra ${o.optInt("start_minute")}-${o.optInt("end_minute")}"
+                } else ""
+                box.addView(UiKit.row(this, pkg, "${lim} min$win"))
             }
         }
     }

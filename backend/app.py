@@ -528,6 +528,9 @@ def _migrate():
         "CREATE INDEX IF NOT EXISTS ix_safe_zone_child ON safe_zones (family_id, child_id)",
         "CREATE INDEX IF NOT EXISTS ix_geofence_child_created ON geofence_events (family_id, child_id, created_at)",
         # Chat: indici idempotenti, le tabelle vengono create da create_all.
+        # Limiti per app con finestra oraria opzionale (start_minute/end_minute).
+        "ALTER TABLE app_usage_limits ADD COLUMN IF NOT EXISTS start_minute INTEGER NULL",
+        "ALTER TABLE app_usage_limits ADD COLUMN IF NOT EXISTS end_minute INTEGER NULL",
         "CREATE INDEX IF NOT EXISTS ix_chat_msg_family_created ON chat_messages (family_id, created_at)",
         "CREATE INDEX IF NOT EXISTS ix_chat_recipient ON chat_participants (family_id, user_id)",
     ]
@@ -3960,6 +3963,8 @@ class AppUsageLimit(Base):
     child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
     package_name = Column(String(200), nullable=False)
     limit_minutes = Column(Integer, default=0, nullable=False)
+    start_minute = Column(Integer, nullable=True)  # finestra oraria opzionale (0-1440)
+    end_minute = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
@@ -4079,6 +4084,8 @@ class AppUsageLimitIn(BaseModel):
     child_id: int
     package_name: str
     limit_minutes: int = 0
+    start_minute: int | None = None
+    end_minute: int | None = None
 
 
 class TimeBlockIn(BaseModel):
@@ -4175,6 +4182,20 @@ def _day_start(day_key: str) -> datetime:
     return datetime.strptime(day_key, "%Y-%m-%d")
 
 
+def _app_limit_window_covers(row, now: datetime) -> bool:
+    """True se la finestra opzionale della limit per app copre il momento attuale."""
+    if row is None:
+        return True
+    start = row.start_minute
+    end = row.end_minute
+    if start is None and end is None:
+        return True
+    minute = now.hour * 60 + now.minute
+    sm = int(start) if start is not None else 0
+    em = int(end) if end is not None else 1440
+    return sm <= minute < em
+
+
 def _usage_day_state(db: Session, child_id: int, day: str) -> dict:
     rows = db.execute(
         select(UsageStat).where(UsageStat.child_id == child_id, UsageStat.day == day)
@@ -4185,9 +4206,12 @@ def _usage_day_state(db: Session, child_id: int, day: str) -> dict:
         per[r.package_name] = per.get(r.package_name, 0) + int(r.minutes or 0)
     rule = db.execute(select(DeviceRule).where(DeviceRule.child_id == child_id)).scalar_one_or_none()
     total_limit = int((rule.daily_limit_minutes if rule else 0) or 0)
+    limit_rows = {r.package_name: r for r in db.execute(
+        select(AppUsageLimit).where(AppUsageLimit.child_id == child_id)).scalars().all()}
     limits: dict[str, int] = {}
-    for r in db.execute(select(AppUsageLimit).where(AppUsageLimit.child_id == child_id)).scalars().all():
+    for r in limit_rows.values():
         limits[r.package_name] = int(r.limit_minutes or 0)
+    now = datetime.utcnow()
     breaches: list[dict] = []
     blocked_apps: set[str] = set()
     warnings: list[dict] = []
@@ -4200,6 +4224,11 @@ def _usage_day_state(db: Session, child_id: int, day: str) -> dict:
     for pkg in sorted(per):
         m = int(per[pkg])
         lim = int(limits.get(pkg, 0) or 0)
+        row = limit_rows.get(pkg)
+        # Una finestra oraria opzionale: il limite entra in vigore solo
+        # mentre il momento corrente è dentro [start_minute, end_minute).
+        if row is not None and not _app_limit_window_covers(row, now):
+            continue
         if lim > 0 and m > lim:
             breaches.append({"kind": "app", "package_name": pkg, "minutes": m, "limit_minutes": lim})
             blocked_apps.add(pkg)
@@ -4401,7 +4430,9 @@ def _wb_device_block_dict(db: Session, d: DeviceBlock) -> dict:
 
 def _wb_app_limit_dict(r: AppUsageLimit) -> dict:
     return {"id": r.id, "child_id": r.child_id, "package_name": r.package_name,
-            "limit_minutes": int(r.limit_minutes or 0)}
+            "limit_minutes": int(r.limit_minutes or 0),
+            "start_minute": int(r.start_minute) if r.start_minute is not None else None,
+            "end_minute": int(r.end_minute) if r.end_minute is not None else None}
 
 
 # ───────────────────────── Stato figlio (uso, blocchi, programmi) ─────────────────────────
@@ -4419,8 +4450,11 @@ def wb_state(child_id: int | None = None, db: Session = Depends(get_db), auth: A
     state = _usage_day_state(db, child.id, day)
     rule = db.execute(select(DeviceRule).where(DeviceRule.child_id == child.id)).scalar_one_or_none()
     apps = []
-    for pkg in sorted(state["apps"]):
-        m = int(state["apps"][pkg])
+    installed = [r for r in db.execute(
+        select(InstalledApp.package_name).where(InstalledApp.child_id == child.id)
+        .order_by(InstalledApp.package_name.asc())).scalars()]
+    for pkg in sorted(set(installed) | set(state["apps"])):
+        m = int(state["apps"].get(pkg, 0))
         lim = int(state["app_limits"].get(pkg, 0) or 0)
         apps.append({"package_name": pkg, "minutes": m, "limit_minutes": lim,
                       "blocked": pkg in state["blocked_apps"],
@@ -4547,15 +4581,21 @@ def create_app_limit(payload: AppUsageLimitIn, db: Session = Depends(get_db), au
     if not pkg:
         raise HTTPException(400, "package_name obbligatorio")
     lim = max(0, int(payload.limit_minutes))
+    _validate_app_limit_window(payload.start_minute, payload.end_minute)
     existing = db.execute(select(AppUsageLimit).where(
         AppUsageLimit.family_id == auth.family_id,
         AppUsageLimit.child_id == child.id,
         AppUsageLimit.package_name == pkg)).scalar_one_or_none()
     if existing is None:
         db.add(AppUsageLimit(family_id=child.family_id, child_id=child.id,
-                              package_name=pkg, limit_minutes=lim))
+                              package_name=pkg, limit_minutes=lim,
+                              start_minute=payload.start_minute, end_minute=payload.end_minute))
     else:
         existing.limit_minutes = lim
+        if payload.start_minute is not None:
+            existing.start_minute = payload.start_minute
+        if payload.end_minute is not None:
+            existing.end_minute = payload.end_minute
         existing.updated_at = datetime.utcnow()
     audit(db, auth, "wb.app_limit", f"{child.name}:{pkg}", {"limit_minutes": lim})
     db.commit()
@@ -4575,6 +4615,11 @@ def update_app_limit(limit_id: int, payload: AppUsageLimitIn, db: Session = Depe
         raise HTTPException(400, "package_name obbligatorio")
     r.package_name = pkg
     r.limit_minutes = max(0, int(payload.limit_minutes))
+    if payload.start_minute is not None:
+        r.start_minute = payload.start_minute
+    if payload.end_minute is not None:
+        r.end_minute = payload.end_minute
+    _validate_app_limit_window(r.start_minute, r.end_minute)
     r.updated_at = datetime.utcnow()
     audit(db, auth, "wb.app_limit.update", f"{child.name}:{pkg}", {"limit_minutes": r.limit_minutes})
     db.commit()
@@ -4594,6 +4639,15 @@ def delete_app_limit(limit_id: int, db: Session = Depends(get_db), auth: Auth = 
 
 
 # ───────────────────────── Endpoint: fasce orarie (programmi) ─────────────────────────
+
+def _validate_app_limit_window(start_minute, end_minute) -> None:
+    if start_minute is None and end_minute is None:
+        return
+    if start_minute is None or end_minute is None:
+        raise HTTPException(400, "Finestra oraria completa: start_minute e end_minute insieme")
+    if not (0 <= int(start_minute) < int(end_minute) <= 1440):
+        raise HTTPException(400, "Intervallo non valido (0 <= start < end <= 1440)")
+
 
 def _validate_time_block_payload(payload: TimeBlockIn) -> None:
     if payload.mode not in WB_MODES:
