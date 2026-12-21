@@ -31,6 +31,11 @@ open class BaseNavActivity : AppCompatActivity() {
         FcmHelper.registerToken(this)
         // La chat resta aggiornata anche se l'utente non riapre la schermata.
         ChatRealtime.start(this)
+        // Il figlio invia app installate e utilizzo senza dover premere un pulsante:
+        // il servizio si ferma da solo se manca il permesso UsageStats.
+        if (!SessionManager.isAdmin()) {
+            try { UsageCollectorService.start(this) } catch (_: Exception) { }
+        }
         return true
     }
 
@@ -220,8 +225,8 @@ open class BaseNavActivity : AppCompatActivity() {
                 "Richieste di contatto" to null,
                 "Cronologia" to null,
                 "Comunicazioni familiari" to { startActivity(Intent(this, FamilyActivity::class.java)) },
-                "Ascolto ambientale autorizzato" to { startActivity(Intent(this, CallConsentActivity::class.java)) },
-                "Registro consensi e sessioni" to { startActivity(Intent(this, CallConsentActivity::class.java)) }
+                "Ascolto ambientale autorizzato" to { startActivity(Intent(this, CallRequestActivity::class.java)) },
+                "Registro consensi e sessioni" to { startActivity(Intent(this, CallRequestActivity::class.java)) }
             ),
             "ATTIVITÀ E RICOMPENSE" to listOf(
                 "Creazione attività" to { startActivity(Intent(this, ActivitiesActivity::class.java)) },
@@ -270,7 +275,7 @@ open class BaseNavActivity : AppCompatActivity() {
                 "Sicurezza e PIN" to { startActivity(Intent(this, SettingsActivity::class.java)) },
                 "Dispositivi" to { startActivity(Intent(this, DeviceStatusActivity::class.java)) },
                 "Privacy" to null,
-                "Consensi" to { startActivity(Intent(this, CallConsentActivity::class.java)) },
+                "Registro audio e ambiente" to { startActivity(Intent(this, CallRequestActivity::class.java)) },
                 "Abbonamento" to null,
                 "Pagamenti" to null,
                 "Assistenza" to { startActivity(Intent(this, HelpActivity::class.java)) },

@@ -222,8 +222,8 @@ class DeviceStatusActivity : BaseNavActivity() {
             // Se Android ha revocato i permessi, il backend non deve più auto-accettare.
             if (active && perms && !CallConsentStore.androidPermissionsGranted(this, o.optBoolean("video", true))) {
                 val fix = JSONObject().put("child_id", SessionManager.childId(this)).put("enabled", true)
-                    .put("audio", o.optBoolean("audio", true)).put("video", o.optBoolean("video", true))
-                    .put("permissions_granted", false)
+                    .put("audio", o.optBoolean("audio", true)).put("ambient", o.optBoolean("ambient", false))
+                    .put("video", o.optBoolean("video", true)).put("permissions_granted", false)
                 doAsync({ ApiClient.patchJson(this, "/calls/consent", fix) }) { rr ->
                     if (rr.ok) loadConsent()
                 }

@@ -59,6 +59,11 @@ Endpoint principali (tutto autenticato via Bearer JWT):
 - **Figlio**: `DeviceStatusActivity` mostra stato `/wb/state` (totale uso,
   top app, app bloccate, programmi programmati, superamenti).
 - `ParentalControlActivity` espone il link alla dashboard genitore.
+- L'elenco delle app installate viene inviato dal **dispositivo del figlio**
+  (`UsageCollectorService` → `/wb/installed`). Il pulsante "Aggiorna elenco
+  app" nella dashboard ora avvisa di avviare la raccolta sul dispositivo del
+  figlio; l'endpoint `/wb/installed/sync` è riservato al dispositivo del
+  figlio e rifiuta le chiamate da admin (403).
 
 ## Permessi e configurazione manuale richiesta
 

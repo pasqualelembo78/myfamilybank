@@ -4484,6 +4484,10 @@ def wb_installed(payload: InstalledIn, db: Session = Depends(get_db), auth: Auth
 
 @app.post("/wb/installed/sync")
 def sync_installed(payload: InstalledIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    # Solo il dispositivo del figlio può sostituire il proprio elenco: un genitore
+    # sincronizzerebbe le app del proprio telefono e corromperebbe il registro.
+    if auth.is_admin:
+        raise HTTPException(403, "L'elenco app può essere inviato solo dal dispositivo del figlio")
     child = require_own_child(db, auth, payload.child_id)
     packages = []
     for p in payload.packages:
@@ -4580,9 +4584,10 @@ def update_app_limit(limit_id: int, payload: AppUsageLimitIn, db: Session = Depe
 
 @app.delete("/admin/wb/app-limits/{limit_id}")
 def delete_app_limit(limit_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
-    r = db.execute(select(AppUsageLimit).where(AppUsageLimit.id == limit_id)).scalar_one_or_none()
+    r = db.execute(select(AppUsageLimit).where(AppUsageLimit.id == limit_id, AppUsageLimit.family_id == auth.family_id)).scalar_one_or_none()
     if r is None:
         raise HTTPException(404, "Limite non trovato")
+    child_in_family(db, auth.family_id, r.child_id)
     db.delete(r)
     audit(db, auth, "wb.app_limit.delete", r.package_name)
     db.commit()
@@ -4623,9 +4628,10 @@ def list_time_blocks(child_id: int | None = None, db: Session = Depends(get_db),
 
 @app.patch("/admin/wb/time-blocks/{block_id}")
 def update_time_block(block_id: int, payload: TimeBlockIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
-    tb = db.execute(select(TimeBlock).where(TimeBlock.id == block_id)).scalar_one_or_none()
+    tb = db.execute(select(TimeBlock).where(TimeBlock.id == block_id, TimeBlock.family_id == auth.family_id)).scalar_one_or_none()
     if tb is None:
         raise HTTPException(404, "Fascia non trovata")
+    child_in_family(db, auth.family_id, tb.child_id)
     _validate_time_block_payload(payload)
     tb.start_minute = int(payload.start_minute)
     tb.end_minute = int(payload.end_minute)
@@ -4640,9 +4646,10 @@ def update_time_block(block_id: int, payload: TimeBlockIn, db: Session = Depends
 
 @app.delete("/admin/wb/time-blocks/{block_id}")
 def delete_time_block(block_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
-    tb = db.execute(select(TimeBlock).where(TimeBlock.id == block_id)).scalar_one_or_none()
+    tb = db.execute(select(TimeBlock).where(TimeBlock.id == block_id, TimeBlock.family_id == auth.family_id)).scalar_one_or_none()
     if tb is None:
         raise HTTPException(404, "Fascia non trovata")
+    child_in_family(db, auth.family_id, tb.child_id)
     db.delete(tb)
     audit(db, auth, "wb.time_block.delete", str(block_id))
     db.commit()
@@ -4671,12 +4678,13 @@ def add_time_block_exception(block_id: int, payload: BlockExceptionIn, db: Sessi
 
 @app.delete("/admin/wb/time-blocks/{block_id}/exceptions/{exception_id}")
 def delete_time_block_exception(block_id: int, exception_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
-    ex = db.execute(select(BlockException).where(BlockException.id == exception_id)).scalar_one_or_none()
+    ex = db.execute(select(BlockException).where(BlockException.id == exception_id, BlockException.family_id == auth.family_id)).scalar_one_or_none()
     if ex is None:
         raise HTTPException(404, "Eccezione non trovata")
-    tb = db.execute(select(TimeBlock).where(TimeBlock.id == block_id)).scalar_one_or_none()
+    tb = db.execute(select(TimeBlock).where(TimeBlock.id == block_id, TimeBlock.family_id == auth.family_id)).scalar_one_or_none()
     if tb is None or ex.block_id != block_id:
         raise HTTPException(404, "Eccezione non trovata")
+    child_in_family(db, auth.family_id, tb.child_id)
     db.delete(ex)
     db.commit()
     return {"ok": True}
@@ -4733,9 +4741,10 @@ def update_device_block(block_id: int, payload: DeviceBlockIn, db: Session = Dep
 
 @app.delete("/admin/wb/device-blocks/{block_id}")
 def delete_device_block(block_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
-    d = db.execute(select(DeviceBlock).where(DeviceBlock.id == block_id)).scalar_one_or_none()
+    d = db.execute(select(DeviceBlock).where(DeviceBlock.id == block_id, DeviceBlock.family_id == auth.family_id)).scalar_one_or_none()
     if d is None:
         raise HTTPException(404, "Blocco dispositivo non trovato")
+    child_in_family(db, auth.family_id, d.child_id)
     db.delete(d)
     audit(db, auth, "wb.device_block.delete", str(block_id))
     db.commit()
@@ -4763,9 +4772,13 @@ def add_device_block_exception(block_id: int, payload: DeviceBlockExceptionIn, d
 
 @app.delete("/admin/wb/device-blocks/{block_id}/exceptions/{exception_id}")
 def delete_device_block_exception(block_id: int, exception_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
-    ex = db.execute(select(DeviceBlockException).where(DeviceBlockException.id == exception_id)).scalar_one_or_none()
+    ex = db.execute(select(DeviceBlockException).where(DeviceBlockException.id == exception_id, DeviceBlockException.family_id == auth.family_id)).scalar_one_or_none()
     if ex is None:
         raise HTTPException(404, "Eccezione non trovata")
+    dbm = db.execute(select(DeviceBlock).where(DeviceBlock.id == block_id, DeviceBlock.family_id == auth.family_id)).scalar_one_or_none()
+    if dbm is None or ex.device_block_id != block_id:
+        raise HTTPException(404, "Eccezione non trovata")
+    child_in_family(db, auth.family_id, dbm.child_id)
     db.delete(ex)
     db.commit()
     return {"ok": True}
@@ -4795,27 +4808,34 @@ def create_remote_block(payload: RemoteBlockIn, db: Session = Depends(get_db), a
     end = _parse_dt(payload.end)
     if start and end and start > end:
         raise HTTPException(400, "start deve essere precedente a end")
-    db.add(RemoteBlock(
+    rb = RemoteBlock(
         family_id=child.family_id, child_id=child.id,
         package_name=pkg or None, action=payload.action,
         device_token=(payload.device_token or "").strip()[:200] or None,
         start=start, end=end, note=(payload.note or "")[:300],
-        created_by=auth.user_id))
+        created_by=auth.user_id)
+    db.add(rb)
     audit(db, auth, "wb.remote_block.create", child.name,
           {"package_name": pkg or "tutto", "action": payload.action})
     db.commit()
+    if rb.action == "block" and _covers(datetime.utcnow(), rb.start, rb.end):
+        _notify_remote_block(db, rb)
     return {"ok": True}
 
 
 @app.patch("/admin/wb/remote-blocks/{block_id}")
 def update_remote_block(block_id: int, payload: RemoteBlockIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
-    rb = db.execute(select(RemoteBlock).where(RemoteBlock.id == block_id)).scalar_one_or_none()
+    rb = db.execute(select(RemoteBlock).where(RemoteBlock.id == block_id, RemoteBlock.family_id == auth.family_id)).scalar_one_or_none()
     if rb is None:
         raise HTTPException(404, "Blocco remoto non trovato")
+    child_in_family(db, auth.family_id, rb.child_id)
+    if payload.child_id is not None and payload.child_id != rb.child_id:
+        raise HTTPException(400, "child_id non valido")
     if payload.action not in ("block", "unblock"):
         raise HTTPException(400, "action deve essere block o unblock")
     if payload.action == "block" and not (payload.package_name or "").strip():
         raise HTTPException(400, "package_name obbligatorio per il blocco dell'app")
+    was_blocking = rb.active and _covers(datetime.utcnow(), rb.start, rb.end)
     rb.action = payload.action
     rb.package_name = (payload.package_name or "").strip()[:200] or None
     rb.device_token = (payload.device_token or "").strip()[:200] or None
@@ -4826,18 +4846,55 @@ def update_remote_block(block_id: int, payload: RemoteBlockIn, db: Session = Dep
     rb.updated_at = datetime.utcnow()
     audit(db, auth, "wb.remote_block.update", str(block_id))
     db.commit()
+    is_blocking_now = rb.active and _covers(datetime.utcnow(), rb.start, rb.end)
+    if was_blocking != is_blocking_now:
+        _notify_remote_block(db, rb)
     return {"ok": True}
 
 
 @app.delete("/admin/wb/remote-blocks/{block_id}")
 def delete_remote_block(block_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
-    rb = db.execute(select(RemoteBlock).where(RemoteBlock.id == block_id)).scalar_one_or_none()
+    rb = db.execute(select(RemoteBlock).where(RemoteBlock.id == block_id, RemoteBlock.family_id == auth.family_id)).scalar_one_or_none()
     if rb is None:
         raise HTTPException(404, "Blocco remoto non trovato")
+    child = child_in_family(db, auth.family_id, rb.child_id)
+    was_blocking = rb.active and _covers(datetime.utcnow(), rb.start, rb.end)
+    pkg_label = rb.package_name or "tutte"
     db.delete(rb)
     audit(db, auth, "wb.remote_block.delete", str(block_id))
     db.commit()
+    if was_blocking and child.user_id:
+        notify(db, child.user_id,
+               f"Blocco rimosso: {child.name}",
+               f"'{pkg_label}' non è più bloccato.",
+               auth.family_id, kind="wb_block",
+               data_extra={"child_id": str(rb.child_id), "call_type": "remote_block",
+                           "call_status": "unblock", "call_id": "0"})
     return {"ok": True}
+
+
+def _notify_remote_block(db: Session, rb: RemoteBlock):
+    """Notifica il figlio quando un blocco remoto entra o esce in vigore."""
+    child = db.get(Child, rb.child_id)
+    target_id = child.user_id if child is not None and child.user_id else None
+    if target_id is None:
+        return
+    now = datetime.utcnow()
+    active = rb.active and _covers(now, rb.start, rb.end)
+    if active:
+        notify(db, target_id,
+               f"Blocco app attivo: {rb.package_name or 'tutte'}",
+               f"L'app '{rb.package_name or 'tutte'}' è ora bloccato per questo figlio.",
+               rb.family_id, kind="wb_block",
+               data_extra={"child_id": str(rb.child_id), "call_type": "remote_block",
+                           "call_status": "block", "call_id": "0"})
+    else:
+        notify(db, target_id,
+               f"Blocco app rimosso: {rb.package_name or 'tutte'}",
+               f"L'app '{rb.package_name or 'tutte'}' non è più bloccata.",
+               rb.family_id, kind="wb_block",
+               data_extra={"child_id": str(rb.child_id), "call_type": "remote_block",
+                           "call_status": "unblock", "call_id": "0"})
 
 
 # ───────────────────────── Dashboard genitore ─────────────────────────

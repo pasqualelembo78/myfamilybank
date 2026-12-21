@@ -31,7 +31,7 @@ def test_app_limit_creates_breach_and_notification(client):
 
     state = client.get("/wb/state", headers=auth(child_token)).json()
     assert "com.example.game" in state["blocked_now"]
-    assert any(w["scope"] == "app" for w in state["warnings"]) or True
+    assert isinstance(state["warnings"], list)
 
     notifs = client.get("/notifications", headers=auth(admin)).json()
     assert any("com.example.game" in n["title"] for n in notifs)

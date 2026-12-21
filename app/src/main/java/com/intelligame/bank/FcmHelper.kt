@@ -51,6 +51,7 @@ object FcmHelper {
         val isCall = kind == "call_request" || kind == "call_status"
         val isCallStarted = isCall && data["call_status"] == "accepted"
         val isLocation = kind == "geofence" || kind == "location_alert"
+        val isWbBlock = kind == "wb_block"
         val isChat = kind == "chat_message"
         val conversationId = data["conversation_id"]?.toIntOrNull() ?: 0
         val messageId = data["message_id"]?.toIntOrNull() ?: 0
@@ -62,6 +63,7 @@ object FcmHelper {
             isChat -> ChatActivity::class.java
             isLocation && SessionManager.isAdmin() -> LocationTrackingActivity::class.java
             isLocation -> LocationSharingActivity::class.java
+            isWbBlock -> DeviceStatusActivity::class.java
             else -> HomeActivity::class.java
         }
         val callId = data["call_id"]?.toIntOrNull() ?: 0
