@@ -142,6 +142,10 @@ open class BaseNavActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             isClickable = true; isFocusable = true
+            setOnClickListener {
+                AppLog.i("UI", "Nav tap: $label")
+                onClick()
+            }
             addView(TextView(this@BaseNavActivity).apply { text = icon; textSize = 20f; gravity = Gravity.CENTER })
             addView(TextView(this@BaseNavActivity).apply {
                 text = label
