@@ -317,7 +317,8 @@ class HomeActivity : BaseNavActivity() {
             radius = dp(16).toFloat()
             cardElevation = dp(1).toFloat()
             useCompatPadding = false
-            setCardBackgroundColor(surface)
+            setCardBackgroundColor(Color.TRANSPARENT)
+            cardElevation = dp(4).toFloat()
             layoutParams = matchWrap().apply { bottomMargin = dp(9) }
             isClickable = true
             isFocusable = true
@@ -326,6 +327,7 @@ class HomeActivity : BaseNavActivity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            background = gradientSurface(markerColor, 16)
             setPadding(dp(15), dp(15), dp(14), dp(15))
         }
         row.addView(markerCircle(marker, markerColor))
@@ -344,14 +346,15 @@ class HomeActivity : BaseNavActivity() {
     private fun compactAction(title: String, subtitle: String, marker: String, markerColor: Int, onClick: () -> Unit): CardView {
         val card = CardView(this).apply {
             radius = dp(16).toFloat()
-            cardElevation = 0f
-            setCardBackgroundColor(surfaceAlt)
+            cardElevation = dp(3).toFloat()
+            setCardBackgroundColor(Color.TRANSPARENT)
             isClickable = true
             isFocusable = true
             setOnClickListener { onClick() }
         }
         val inner = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            background = gradientSurface(markerColor, 16)
             setPadding(dp(14), dp(13), dp(12), dp(12))
         }
         inner.addView(markerCircle(marker, markerColor))
@@ -385,6 +388,22 @@ class HomeActivity : BaseNavActivity() {
             isFocusable = true
             setOnClickListener { onClick() }
         }
+
+    // Tessere con sfumatura colorata, riprendendo il linguaggio visivo della Home precedente.
+    private fun gradientSurface(color: Int, radiusDp: Int): GradientDrawable {
+        fun blend(from: Int, to: Int, amount: Float): Int {
+            val r = (Color.red(from) * (1f - amount) + Color.red(to) * amount).toInt()
+            val g = (Color.green(from) * (1f - amount) + Color.green(to) * amount).toInt()
+            val b = (Color.blue(from) * (1f - amount) + Color.blue(to) * amount).toInt()
+            return Color.rgb(r, g, b)
+        }
+        val start = blend(color, pageBg, 0.48f)
+        val end = blend(color, Color.BLACK, 0.72f)
+        return GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(start, end)).apply {
+            cornerRadius = dp(radiusDp).toFloat()
+            setStroke(dp(1), Color.argb(75, Color.red(color), Color.green(color), Color.blue(color)))
+        }
+    }
 
     private fun markerCircle(marker: String, color: Int): TextView =
         TextView(this).apply {
