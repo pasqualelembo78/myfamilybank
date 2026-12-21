@@ -58,7 +58,7 @@ class GoalsActivity : BaseNavActivity() {
                     )
                     val barBg = FrameLayout(this).apply {
                         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(10)).apply { topMargin = dp(8) }
-                        background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(5).toFloat(); setColor(Color.parseColor("#2A1A4A")) }
+                        background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(5).toFloat(); setColor(Color.parseColor("#E8DFF2")) }
                     }
                     val fill = android.view.View(this).apply {
                         background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(5).toFloat(); setColor(Color.parseColor(UiKit.GREEN)) }
@@ -77,7 +77,7 @@ class GoalsActivity : BaseNavActivity() {
 
     private fun smallBtn(label: String, onClick: () -> Unit) = TextView(this).apply {
         text = label; textSize = 11f; setTextColor(Color.WHITE)
-        background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#332255")) }
+        background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#55B7B0")) }
         setPadding(dp(8), dp(8), dp(8), dp(8))
         val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f); lp.marginEnd = dp(4)
         layoutParams = lp; isClickable = true; setOnClickListener { onClick() }
