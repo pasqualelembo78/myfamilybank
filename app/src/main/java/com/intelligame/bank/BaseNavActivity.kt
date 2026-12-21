@@ -29,6 +29,8 @@ open class BaseNavActivity : AppCompatActivity() {
         }
         FcmHelper.ensureNotificationPermission(this)
         FcmHelper.registerToken(this)
+        // La chat resta aggiornata anche se l'utente non riapre la schermata.
+        ChatRealtime.start(this)
         return true
     }
 
@@ -205,6 +207,11 @@ open class BaseNavActivity : AppCompatActivity() {
                 "Protezione navigazione" to null
             ),
             "COMUNICAZIONI" to listOf(
+                "Chat familiare" to { startActivity(Intent(this, ChatActivity::class.java)) },
+                "Gestione messaggi" to {
+                    val target = if (SessionManager.isAdmin()) ChatAdminActivity::class.java else ChatActivity::class.java
+                    startActivity(Intent(this, target))
+                },
                 "Chiamate audio" to { startActivity(Intent(this, CallRequestActivity::class.java)) },
                 "Videochiamate" to { startActivity(Intent(this, CallRequestActivity::class.java)) },
                 "Richieste di contatto" to null,

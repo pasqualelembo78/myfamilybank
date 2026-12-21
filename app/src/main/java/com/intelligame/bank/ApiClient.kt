@@ -48,7 +48,8 @@ object ApiClient {
         }
         return request(ctx, "POST", path, body, "application/x-www-form-urlencoded", idem)
     }
-    fun postMultipart(ctx: Context, path: String, fields: Map<String, String>, fileField: String?, file: File?): ApiResult {
+    fun postMultipart(ctx: Context, path: String, fields: Map<String, String>, fileField: String?, file: File?,
+                      mimeType: String = "image/jpeg"): ApiResult {
         val boundary = "----MFB" + UUID.randomUUID().toString().replace("-", "")
         val conn = open(ctx, "POST", path, "multipart/form-data; boundary=$boundary", false)
         try {
@@ -62,7 +63,7 @@ object ApiClient {
                 if (fileField != null && file != null && file.exists()) {
                     out.writeBytes("--$boundary\r\n")
                     out.writeBytes("Content-Disposition: form-data; name=\"$fileField\"; filename=\"${file.name}\"\r\n")
-                    out.writeBytes("Content-Type: image/jpeg\r\n\r\n")
+                    out.writeBytes("Content-Type: ${mimeType.replace(Regex("[^\\w.+/-]"), "")}\r\n\r\n")
                     file.inputStream().use { it.copyTo(out) }
                     out.writeBytes("\r\n")
                 }

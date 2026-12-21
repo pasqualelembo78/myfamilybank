@@ -51,10 +51,15 @@ object FcmHelper {
         val isCall = kind == "call_request" || kind == "call_status"
         val isCallStarted = isCall && data["call_status"] == "accepted"
         val isLocation = kind == "geofence" || kind == "location_alert"
+        val isChat = kind == "chat_message"
+        val conversationId = data["conversation_id"]?.toIntOrNull() ?: 0
+        val messageId = data["message_id"]?.toIntOrNull() ?: 0
         val target = when {
             isCallStarted -> CallSessionActivity::class.java
             isCall && SessionManager.isAdmin() -> CallRequestActivity::class.java
             isCall -> DeviceStatusActivity::class.java
+            isChat && conversationId > 0 -> ChatConversationActivity::class.java
+            isChat -> ChatActivity::class.java
             isLocation && SessionManager.isAdmin() -> LocationTrackingActivity::class.java
             isLocation -> LocationSharingActivity::class.java
             else -> HomeActivity::class.java
@@ -63,20 +68,23 @@ object FcmHelper {
         val intent = Intent(context, target).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             if (callId > 0) putExtra("call_id", callId)
+            if (conversationId > 0) putExtra("conversation_id", conversationId)
             data["call_type"]?.let { putExtra("call_type", it) }
             data["call_status"]?.let { putExtra("call_status", it) }
         }
         val flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
-        val pending = android.app.PendingIntent.getActivity(context, data["notification_id"]?.toIntOrNull() ?: callId, intent, flags)
+        val fallbackId = if (isChat && messageId > 0) messageId else callId
+        val pending = android.app.PendingIntent.getActivity(context,
+            data["notification_id"]?.toIntOrNull() ?: fallbackId, intent, flags)
         val notificationId = data["notification_id"]?.toIntOrNull()
-            ?: if (callId > 0) callId else (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
+            ?: if (fallbackId > 0) fallbackId else (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
             .setContentText(body)
             .setAutoCancel(true)
             .setContentIntent(pending)
-            .setPriority(if (isCall) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(if (isCall || isChat) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(if (isCall) NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_MESSAGE)
             .build()
         try {

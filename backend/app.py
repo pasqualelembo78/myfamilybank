@@ -1,25 +1,29 @@
+import asyncio
 import base64
 import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
 import time
 import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
 import jwt
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from passlib.context import CryptContext
 from pydantic import BaseModel
 from sqlalchemy import (
     BigInteger, Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Text,
-    UniqueConstraint, create_engine, delete, func, select,
+    UniqueConstraint, create_engine, delete, func, or_, select,
 )
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
@@ -52,6 +56,23 @@ if not JWT_SECRET or JWT_SECRET == "change-me" or (APP_ENV != "dev" and len(JWT_
     raise RuntimeError("JWT_SECRET mancante o insicuro. Imposta JWT_SECRET in backend/.env")
 PHOTO_DIR = BASE / "data" / "photos"
 PHOTO_DIR.mkdir(parents=True, exist_ok=True)
+# Gli allegati chat non sono mai serviti da una cartella pubblica: solo
+# endpoint autenticati possono restituirli, dopo verifica della famiglia.
+CHAT_DIR = BASE / "data" / "chat"
+CHAT_DIR.mkdir(parents=True, exist_ok=True)
+CHAT_MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024  # 10 MB
+CHAT_MAX_BODY_CHARS = 2000
+CHAT_ALLOWED_ATTACHMENTS = {
+    "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
+    "gif": "image/gif", "webp": "image/webp", "pdf": "application/pdf",
+    "txt": "text/plain",
+}
+# Magic bytes: impedisce di rinominare eseguibili/HTML come immagini o PDF.
+CHAT_MAGIC = {
+    "jpg": (b"\xff\xd8\xff",), "jpeg": (b"\xff\xd8\xff",),
+    "png": (b"\x89PNG\r\n\x1a\n",), "gif": (b"GIF87a", b"GIF89a"),
+    "webp": (b"RIFF",), "pdf": (b"%PDF-",),
+}
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True, future=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
@@ -402,6 +423,85 @@ class CallConsent(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
+# ───────────────────────── MyFamily Chat ─────────────────────────
+
+class ChatConversation(Base):
+    """Conversazione privata (genitore-figlio / membro-membro) o gruppo familiare."""
+    __tablename__ = "chat_conversations"
+    __table_args__ = (
+        Index("uq_chat_direct_key", "direct_key", unique=True),
+        Index("uq_chat_system_key", "system_key", unique=True),
+        Index("ix_chat_conversations_family", "family_id", "active"),
+    )
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind = Column(String(16), default="direct", nullable=False)  # direct | group
+    name = Column(String(120), nullable=True)
+    direct_key = Column(String(64), nullable=True)   # "min:max", univoco per coppia
+    system_key = Column(String(64), nullable=True)  # es. family_group:<family_id>
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ChatParticipant(Base):
+    __tablename__ = "chat_participants"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "user_id", name="uq_chat_participant"),
+        Index("ix_chat_participant_user", "user_id", "conversation_id"),
+    )
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    conversation_id = Column(Integer, ForeignKey("chat_conversations.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    joined_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    last_read_message_id = Column(Integer, default=0, nullable=False)
+    last_read_at = Column(DateTime, nullable=True)
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+    __table_args__ = (Index("ix_chat_messages_conv_id", "conversation_id", "id"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    conversation_id = Column(Integer, ForeignKey("chat_conversations.id", ondelete="CASCADE"), nullable=False, index=True)
+    sender_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # Snapshot: se l'utente viene eliminato, la cronologia resta leggibile.
+    sender_name = Column(String(120), default="", nullable=False)
+    body = Column(Text, default="", nullable=False)
+    attachment_path = Column(String(300), nullable=True)
+    attachment_name = Column(String(200), nullable=True)
+    attachment_type = Column(String(100), nullable=True)
+    attachment_size = Column(Integer, default=0, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ChatReceipt(Base):
+    __tablename__ = "chat_receipts"
+    __table_args__ = (
+        UniqueConstraint("message_id", "user_id", name="uq_chat_receipt"),
+        Index("ix_chat_receipt_user", "user_id", "id"),
+    )
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    message_id = Column(Integer, ForeignKey("chat_messages.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    read_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ChatPermission(Base):
+    """Autorizzazioni chat decise dall'admin: can_chat=false blocca l'utente."""
+    __tablename__ = "chat_permissions"
+    __table_args__ = (UniqueConstraint("family_id", "user_id", name="uq_chat_permission_user"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    can_chat = Column(Boolean, default=True, nullable=False)
+    peer_chat = Column(Boolean, default=False, nullable=False)  # figlio ↔ figlio
+    updated_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
 Base.metadata.create_all(engine)
 
 
@@ -427,6 +527,9 @@ def _migrate():
         "CREATE INDEX IF NOT EXISTS ix_location_child_created ON location_pings (family_id, child_id, created_at)",
         "CREATE INDEX IF NOT EXISTS ix_safe_zone_child ON safe_zones (family_id, child_id)",
         "CREATE INDEX IF NOT EXISTS ix_geofence_child_created ON geofence_events (family_id, child_id, created_at)",
+        # Chat: indici idempotenti, le tabelle vengono create da create_all.
+        "CREATE INDEX IF NOT EXISTS ix_chat_msg_family_created ON chat_messages (family_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_chat_recipient ON chat_participants (family_id, user_id)",
     ]
     with engine.begin() as conn:
         for stmt in stmts:
@@ -2020,6 +2123,865 @@ def send_message(payload: MessageIn, db: Session = Depends(get_db), auth: Auth =
     audit(db, auth, "admin.message", child.name, {"expires_hours": hours})
     db.commit()
     return {"ok": True, "id": n.id, "expires_at": expires.isoformat() + "Z"}
+
+# ───────────────────────── MyFamily Chat: input ─────────────────────────
+
+class ChatDirectIn(BaseModel):
+    user_id: int
+
+
+class ChatGroupIn(BaseModel):
+    name: str
+    user_ids: list[int] = []
+
+
+class ChatParticipantsIn(BaseModel):
+    user_ids: list[int] = []
+
+
+class ChatMessageIn(BaseModel):
+    body: str = ""
+
+
+class ChatReadIn(BaseModel):
+    message_id: int | None = None
+
+
+class ChatPermissionIn(BaseModel):
+    can_chat: bool | None = None
+    peer_chat: bool | None = None
+
+
+_chat_lock = threading.RLock()
+_chat_connections: dict[int, set] = {}
+_chat_loop: asyncio.AbstractEventLoop | None = None
+
+
+def chat_permission_for(db: Session, family_id: int, user_id: int, create: bool = False) -> ChatPermission | None:
+    row = db.execute(
+        select(ChatPermission).where(ChatPermission.family_id == family_id, ChatPermission.user_id == user_id)
+    ).scalar_one_or_none()
+    if row is None and create:
+        row = ChatPermission(family_id=family_id, user_id=user_id)
+        db.add(row)
+        db.flush()
+    return row
+
+
+def chat_user_allowed(user: User | None, perm: ChatPermission | None) -> bool:
+    # Un admin può sempre comunicare; per gli altri vale il consenso dell'admin
+    # e lo stato attivo dell'account.
+    return bool(user and user.active and (user.role == "admin" or not perm or perm.can_chat))
+
+
+def chat_direct_key(first: int, second: int) -> str:
+    return f"{min(first, second)}:{max(first, second)}"
+
+
+def chat_get_or_create_direct(db: Session, auth: Auth, other_id: int) -> ChatConversation:
+    other = db.execute(
+        select(User).where(User.id == other_id, User.family_id == auth.family_id)
+    ).scalar_one_or_none()
+    if not other:
+        raise HTTPException(404, "Utente non trovato nella famiglia")
+    if other.id == auth.user_id:
+        raise HTTPException(400, "Non puoi aprire una chat con te stesso")
+    if not chat_user_allowed(other, chat_permission_for(db, auth.family_id, other.id)):
+        raise HTTPException(400, "L'utente non è disponibile per la chat")
+    if not auth.is_admin and other.role != "admin":
+        perm = chat_permission_for(db, auth.family_id, auth.user_id)
+        if not perm or not perm.peer_chat:
+            raise HTTPException(403, "Chat tra figli non autorizzata dall'amministratore")
+    key = chat_direct_key(auth.user_id, other.id)
+    conv = db.execute(
+        select(ChatConversation).where(
+            ChatConversation.family_id == auth.family_id, ChatConversation.direct_key == key
+        )
+    ).scalar_one_or_none()
+    if conv:
+        return conv
+    with _chat_lock:
+        conv = db.execute(
+            select(ChatConversation).where(
+                ChatConversation.family_id == auth.family_id, ChatConversation.direct_key == key
+            )
+        ).scalar_one_or_none()
+        if conv:
+            return conv
+        conv = ChatConversation(
+            family_id=auth.family_id, kind="direct", direct_key=key,
+            name=None, created_by=auth.user_id,
+        )
+        db.add(conv)
+        db.flush()
+        for uid in (auth.user_id, other.id):
+            db.add(ChatParticipant(family_id=auth.family_id, conversation_id=conv.id, user_id=uid))
+        audit(db, auth, "chat.conversation.create", str(conv.id), {"kind": "direct"})
+        db.commit()
+    return conv
+
+
+def chat_ensure_defaults(db: Session, auth: Auth):
+    """Crea le conversazioni di base: genitore-figlio e gruppo famiglia."""
+    admin = db.get(User, auth.user_id) if auth.is_admin else db.execute(
+        select(User).where(User.family_id == auth.family_id, User.role == "admin", User.active.is_(True))
+    ).scalar_one_or_none()
+    if not admin or not admin.active:
+        return
+    if auth.is_admin:
+        kids = db.execute(
+            select(User).where(User.family_id == auth.family_id, User.role == "child", User.active.is_(True))
+        ).scalars().all()
+        for kid in kids:
+            try:
+                chat_get_or_create_direct(db, auth, kid.id)
+            except HTTPException:
+                # Un figlio con chat disabilitata non deve bloccare le altre chat.
+                db.rollback()
+    elif admin.id != auth.user_id:
+        try:
+            chat_get_or_create_direct(db, auth, admin.id)
+        except HTTPException:
+            db.rollback()
+    key = f"family_group:{auth.family_id}"
+    conv = db.execute(
+        select(ChatConversation).where(ChatConversation.family_id == auth.family_id, ChatConversation.system_key == key)
+    ).scalar_one_or_none()
+    if conv:
+        return
+    with _chat_lock:
+        conv = db.execute(select(ChatConversation).where(ChatConversation.system_key == key)).scalar_one_or_none()
+        if conv:
+            return
+        users = db.execute(select(User).where(User.family_id == auth.family_id, User.active.is_(True))).scalars().all()
+        eligible = [u for u in users if chat_user_allowed(u, chat_permission_for(db, auth.family_id, u.id))]
+        if len(eligible) < 2:
+            return
+        conv = ChatConversation(
+            family_id=auth.family_id, kind="group", name="Gruppo famiglia",
+            system_key=key, created_by=admin.id,
+        )
+        db.add(conv)
+        db.flush()
+        for u in eligible:
+            db.add(ChatParticipant(family_id=auth.family_id, conversation_id=conv.id, user_id=u.id))
+        audit(db, auth, "chat.conversation.create", str(conv.id), {"kind": "group", "system": True})
+        db.commit()
+
+
+def chat_participation(db: Session, auth: Auth, conversation_id: int):
+    conv = db.get(ChatConversation, conversation_id)
+    if not conv or conv.family_id != auth.family_id or not conv.active:
+        raise HTTPException(404, "Conversazione non disponibile")
+    part = db.execute(
+        select(ChatParticipant).where(
+            ChatParticipant.conversation_id == conv.id, ChatParticipant.user_id == auth.user_id,
+            ChatParticipant.family_id == auth.family_id,
+        )
+    ).scalar_one_or_none()
+    if not part:
+        raise HTTPException(403, "Non partecipi a questa conversazione")
+    return conv, part
+
+
+def chat_avatar_for(db: Session, family_id: int, user: User | None) -> str:
+    if not user:
+        return "👤"
+    child = db.execute(
+        select(Child).where(Child.family_id == family_id, Child.user_id == user.id)
+    ).scalar_one_or_none()
+    return child.avatar if child else ("🧑‍🏫" if user.role == "admin" else "🧒")
+
+
+def chat_message_public(db: Session, message: ChatMessage, viewer_id: int) -> dict:
+    readers = db.execute(
+        select(ChatReceipt.user_id).where(ChatReceipt.message_id == message.id)
+    ).scalars().all()
+    attachment = None
+    if message.attachment_path:
+        attachment = {
+            "name": message.attachment_name or "allegato",
+            "type": message.attachment_type or "application/octet-stream",
+            "size": message.attachment_size or 0,
+            "url": f"/chat/messages/{message.id}/attachment",
+        }
+    return {
+        "id": message.id,
+        "conversation_id": message.conversation_id,
+        "sender_id": message.sender_id,
+        "sender_name": message.sender_name or "Utente rimosso",
+        "body": message.body or "",
+        "created_at": message.created_at.isoformat() + "Z",
+        "time": message.created_at.strftime("%H:%M"),
+        "attachment": attachment,
+        "read_by": list(readers),
+        "mine": message.sender_id == viewer_id,
+    }
+
+
+def chat_conversation_public(db: Session, conv: ChatConversation, part: ChatParticipant, auth: Auth) -> dict:
+    participants = db.execute(
+        select(ChatParticipant).where(ChatParticipant.conversation_id == conv.id)
+    ).scalars().all()
+    people = []
+    for p in participants:
+        u = db.get(User, p.user_id)
+        people.append({
+            "id": p.user_id,
+            "name": u.name if u else "Utente rimosso",
+            "role": u.role if u else "",
+            "active": bool(u and u.active),
+            "avatar": chat_avatar_for(db, conv.family_id, u),
+        })
+    last = db.execute(
+        select(ChatMessage).where(ChatMessage.conversation_id == conv.id)
+        .order_by(ChatMessage.id.desc())
+    ).scalar_one_or_none()
+    unread = db.execute(
+        select(func.count(ChatMessage.id)).where(
+            ChatMessage.conversation_id == conv.id,
+            ChatMessage.id > (part.last_read_message_id or 0),
+            or_(ChatMessage.sender_id != auth.user_id, ChatMessage.sender_id.is_(None)),
+        )
+    ).scalar_one()
+    preview = last.body if last and last.body else ("📎 Immagine" if last and last.attachment_path else "")
+    if last and not last.body and last.attachment_path and not (last.attachment_type or "").startswith("image/"):
+        preview = "📎 Allegato"
+    return {
+        "id": conv.id,
+        "kind": conv.kind,
+        "name": conv.name or ", ".join(p["name"] for p in people if p["id"] != auth.user_id),
+        "active": conv.active,
+        "created_at": conv.created_at.strftime("%d/%m/%Y %H:%M"),
+        "participants": people,
+        "last_message_id": last.id if last else 0,
+        "last_message": preview[:140],
+        "last_message_at": last.created_at.strftime("%H:%M") if last else "",
+        "last_message_date": last.created_at.strftime("%d/%m/%Y") if last else "",
+        "last_sender": last.sender_name if last else "",
+        "unread": unread,
+        "last_read_message_id": part.last_read_message_id or 0,
+    }
+
+
+async def _chat_broadcast(user_ids: set[int], payload: dict):
+    for uid in set(user_ids):
+        for ws in list(_chat_connections.get(uid, set())):
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                _chat_connections.get(uid, set()).discard(ws)
+
+
+def chat_broadcast_sync(user_ids: set[int], payload: dict):
+    """Notifica i client WebSocket; il polling /chat/events è il fallback."""
+    loop = _chat_loop
+    if loop is not None and loop.is_running():
+        asyncio.run_coroutine_threadsafe(_chat_broadcast(user_ids, payload), loop)
+
+
+def chat_validate_attachment(filename: str, data: bytes) -> tuple[str, str, str]:
+    name = os.path.basename(filename or "allegato").strip()
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if ext not in CHAT_ALLOWED_ATTACHMENTS:
+        raise HTTPException(400, "Formato allegato non consentito (jpg, png, gif, webp, pdf, txt)")
+    if len(data) > CHAT_MAX_ATTACHMENT_BYTES:
+        raise HTTPException(413, "Allegato troppo grande (massimo 10 MB)")
+    if not data:
+        raise HTTPException(400, "Allegato vuoto")
+    if ext in CHAT_MAGIC and not any(data.startswith(sig) for sig in CHAT_MAGIC[ext]):
+        raise HTTPException(400, "Contenuto dell'allegato non valido")
+    if ext == "txt":
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise HTTPException(400, "Il file di testo deve essere in UTF-8")
+    return ext, CHAT_ALLOWED_ATTACHMENTS[ext], name[:200]
+
+
+def create_chat_message(db: Session, auth: Auth, conversation_id: int, body: str = "",
+                        attachment: dict | None = None) -> dict:
+    conv, part = chat_participation(db, auth, conversation_id)
+    if not conv.active:
+        raise HTTPException(400, "Conversazione chiusa")
+    me = db.get(User, auth.user_id)
+    if not chat_user_allowed(me, chat_permission_for(db, auth.family_id, auth.user_id)):
+        raise HTTPException(403, "La tua chat è stata disabilitata")
+    body = (body or "").strip()
+    if len(body) > CHAT_MAX_BODY_CHARS:
+        raise HTTPException(400, f"Messaggio troppo lungo (massimo {CHAT_MAX_BODY_CHARS} caratteri)")
+    if not body and not attachment:
+        raise HTTPException(400, "Scrivi un messaggio o allega un file")
+    msg = ChatMessage(
+        family_id=auth.family_id, conversation_id=conv.id, sender_id=auth.user_id,
+        sender_name=auth.name, body=body,
+        attachment_path=attachment["path"] if attachment else None,
+        attachment_name=attachment["name"] if attachment else None,
+        attachment_type=attachment["type"] if attachment else None,
+        attachment_size=attachment["size"] if attachment else 0,
+    )
+    db.add(msg)
+    db.flush()
+    part.last_read_message_id = msg.id
+    part.last_read_at = datetime.utcnow()
+    participants = db.execute(
+        select(ChatParticipant).where(ChatParticipant.conversation_id == conv.id)
+    ).scalars().all()
+    recipients: set[int] = set()
+    for p in participants:
+        if p.user_id == auth.user_id:
+            continue
+        recipient = db.get(User, p.user_id)
+        if not chat_user_allowed(recipient, chat_permission_for(db, auth.family_id, p.user_id)):
+            continue
+        recipients.add(p.user_id)
+        preview = body[:90] if body else ("📷 Immagine" if (attachment or {}).get("type", "").startswith("image/") else "📎 Allegato")
+        push_to_user(db, p.user_id, f"{auth.name} 💬", preview, {
+            "kind": "chat_message", "conversation_id": str(conv.id),
+            "message_id": str(msg.id), "sender_id": str(auth.user_id),
+        })
+    audit(db, auth, "chat.message.send", str(conv.id), {"message_id": msg.id, "attachment": bool(attachment)})
+    db.commit()
+    payload = chat_message_public(db, msg, auth.user_id)
+    chat_broadcast_sync(recipients | {auth.user_id}, {"type": "message", "conversation_id": conv.id, "message": payload})
+    return payload
+
+
+def mark_chat_read(db: Session, auth: Auth, conversation_id: int, upto_id: int | None = None) -> dict:
+    conv, part = chat_participation(db, auth, conversation_id)
+    stmt = (
+        select(ChatMessage.id)
+        .where(
+            ChatMessage.conversation_id == conv.id,
+            or_(ChatMessage.sender_id != auth.user_id, ChatMessage.sender_id.is_(None)),
+        )
+        .order_by(ChatMessage.id.asc())
+    )
+    if upto_id and upto_id > 0:
+        stmt = stmt.where(ChatMessage.id <= upto_id)
+    ids = db.execute(stmt.limit(500)).scalars().all()
+    existing = set()
+    if ids:
+        existing = set(db.execute(
+            select(ChatReceipt.message_id).where(
+                ChatReceipt.user_id == auth.user_id, ChatReceipt.message_id.in_(ids)
+            )
+        ).scalars().all())
+    for mid in ids:
+        if mid not in existing:
+            db.add(ChatReceipt(
+                family_id=auth.family_id, message_id=mid, user_id=auth.user_id,
+            ))
+    newest = max(ids) if ids else 0
+    part.last_read_message_id = max(part.last_read_message_id or 0, newest)
+    part.last_read_at = datetime.utcnow()
+    db.commit()
+    participants = db.execute(
+        select(ChatParticipant.user_id).where(ChatParticipant.conversation_id == conv.id)
+    ).scalars().all()
+    chat_broadcast_sync(set(participants), {
+        "type": "read", "conversation_id": conv.id,
+        "user_id": auth.user_id, "message_id": part.last_read_message_id,
+    })
+    return {"ok": True, "read": len(ids) - len(existing), "last_read_message_id": part.last_read_message_id}
+
+
+@app.post("/chat/conversations/ensure")
+def chat_ensure(auth: Auth = Depends(current_auth), db: Session = Depends(get_db)):
+    chat_ensure_defaults(db, auth)
+    return {"ok": True}
+
+
+@app.get("/chat/contacts")
+def chat_contacts(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    """Persone con cui l'utente può aprire una chat, secondo i consensi admin."""
+    users = db.execute(
+        select(User).where(
+            User.family_id == auth.family_id, User.active.is_(True), User.id != auth.user_id
+        ).order_by(User.id)
+    ).scalars().all()
+    me_perm = chat_permission_for(db, auth.family_id, auth.user_id)
+    out = []
+    for u in users:
+        if not chat_user_allowed(u, chat_permission_for(db, auth.family_id, u.id)):
+            continue
+        if not auth.is_admin and u.role != "admin" and (not me_perm or not me_perm.peer_chat):
+            continue
+        out.append({
+            "id": u.id, "name": u.name, "role": u.role,
+            "avatar": chat_avatar_for(db, auth.family_id, u),
+        })
+    return out
+
+
+@app.get("/chat/conversations")
+def chat_conversations(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    chat_ensure_defaults(db, auth)
+    rows = db.execute(
+        select(ChatConversation)
+        .join(ChatParticipant, ChatParticipant.conversation_id == ChatConversation.id)
+        .where(
+            ChatParticipant.user_id == auth.user_id,
+            ChatParticipant.family_id == auth.family_id,
+            ChatConversation.family_id == auth.family_id,
+        )
+    ).scalars().all()
+    out = []
+    for conv in rows:
+        part = db.execute(
+            select(ChatParticipant).where(
+                ChatParticipant.conversation_id == conv.id, ChatParticipant.user_id == auth.user_id
+            )
+        ).scalar_one_or_none()
+        if part:
+            out.append(chat_conversation_public(db, conv, part, auth))
+    out.sort(key=lambda c: (c["last_message_id"], c["id"]), reverse=True)
+    return out
+
+
+@app.post("/chat/conversations/direct", status_code=201)
+def chat_open_direct(payload: ChatDirectIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    conv = chat_get_or_create_direct(db, auth, payload.user_id)
+    part = db.execute(
+        select(ChatParticipant).where(
+            ChatParticipant.conversation_id == conv.id, ChatParticipant.user_id == auth.user_id
+        )
+    ).scalar_one()
+    return chat_conversation_public(db, conv, part, auth)
+
+
+@app.post("/chat/conversations", status_code=201)
+def chat_create_group(payload: ChatGroupIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    name = (payload.name or "").strip()[:120]
+    if not name:
+        raise HTTPException(400, "Nome del gruppo obbligatorio")
+    ids = {auth.user_id}
+    for uid in payload.user_ids:
+        if uid != auth.user_id:
+            ids.add(uid)
+    if len(ids) < 3:
+        raise HTTPException(400, "Un gruppo deve avere almeno tre partecipanti")
+    for uid in ids:
+        user = db.get(User, uid)
+        if not user or user.family_id != auth.family_id:
+            raise HTTPException(404, "Partecipante non trovato nella famiglia")
+        if not chat_user_allowed(user, chat_permission_for(db, auth.family_id, uid)):
+            raise HTTPException(400, f"L'utente {user.name} non è disponibile per la chat")
+    conv = ChatConversation(
+        family_id=auth.family_id, kind="group", name=name, created_by=auth.user_id,
+    )
+    db.add(conv)
+    db.flush()
+    for uid in ids:
+        db.add(ChatParticipant(family_id=auth.family_id, conversation_id=conv.id, user_id=uid))
+    audit(db, auth, "chat.conversation.create", str(conv.id), {"kind": "group", "members": len(ids)})
+    db.commit()
+    part = db.execute(
+        select(ChatParticipant).where(
+            ChatParticipant.conversation_id == conv.id, ChatParticipant.user_id == auth.user_id
+        )
+    ).scalar_one()
+    return chat_conversation_public(db, conv, part, auth)
+
+
+@app.get("/chat/conversations/{conversation_id}")
+def chat_conversation(conversation_id: int, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    conv, part = chat_participation(db, auth, conversation_id)
+    return chat_conversation_public(db, conv, part, auth)
+
+
+@app.patch("/chat/conversations/{conversation_id}")
+def chat_update_conversation(conversation_id: int, payload: ChatGroupIn,
+                             db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    conv = db.get(ChatConversation, conversation_id)
+    if not conv or conv.family_id != auth.family_id:
+        raise HTTPException(404, "Conversazione non trovata")
+    if conv.kind != "group":
+        raise HTTPException(400, "Solo i gruppi possono essere modificati")
+    if payload.name and payload.name.strip():
+        conv.name = payload.name.strip()[:120]
+    audit(db, auth, "chat.conversation.update", str(conv.id))
+    db.commit()
+    participants = db.execute(
+        select(ChatParticipant.user_id).where(ChatParticipant.conversation_id == conv.id)
+    ).scalars().all()
+    chat_broadcast_sync(set(participants), {
+        "type": "conversation_updated", "conversation_id": conv.id, "name": conv.name,
+    })
+    return {"ok": True, "name": conv.name}
+
+
+@app.post("/chat/conversations/{conversation_id}/archive")
+def chat_archive_conversation(conversation_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    conv = db.get(ChatConversation, conversation_id)
+    if not conv or conv.family_id != auth.family_id:
+        raise HTTPException(404, "Conversazione non trovata")
+    conv.active = False
+    audit(db, auth, "chat.conversation.archive", str(conv.id))
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/chat/conversations/{conversation_id}/participants", status_code=201)
+def chat_add_participants(conversation_id: int, payload: ChatParticipantsIn,
+                          db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    conv = db.get(ChatConversation, conversation_id)
+    if not conv or conv.family_id != auth.family_id:
+        raise HTTPException(404, "Conversazione non trovata")
+    if conv.kind != "group":
+        raise HTTPException(400, "Le chat private non possono cambiare partecipanti")
+    added = []
+    for uid in set(payload.user_ids):
+        user = db.get(User, uid)
+        if not user or user.family_id != auth.family_id:
+            raise HTTPException(404, "Partecipante non trovato nella famiglia")
+        if not chat_user_allowed(user, chat_permission_for(db, auth.family_id, uid)):
+            raise HTTPException(400, f"L'utente {user.name} non è autorizzato alla chat")
+        exists = db.execute(
+            select(ChatParticipant).where(
+                ChatParticipant.conversation_id == conv.id, ChatParticipant.user_id == uid
+            )
+        ).scalar_one_or_none()
+        if not exists:
+            db.add(ChatParticipant(family_id=auth.family_id, conversation_id=conv.id, user_id=uid))
+            added.append(uid)
+    audit(db, auth, "chat.participants.add", str(conv.id), {"added": added})
+    db.commit()
+    if added:
+        chat_broadcast_sync(set(added), {"type": "conversation_added", "conversation_id": conv.id})
+    return {"ok": True, "added": added}
+
+
+@app.delete("/chat/conversations/{conversation_id}/participants/{user_id}")
+def chat_remove_participant(conversation_id: int, user_id: int,
+                            db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    conv = db.get(ChatConversation, conversation_id)
+    if not conv or conv.family_id != auth.family_id:
+        raise HTTPException(404, "Conversazione non trovata")
+    if conv.kind != "group":
+        raise HTTPException(400, "Le chat private non possono cambiare partecipanti")
+    if user_id == auth.user_id:
+        raise HTTPException(400, "L'amministratore non può essere rimosso")
+    part = db.execute(
+        select(ChatParticipant).where(
+            ChatParticipant.conversation_id == conv.id, ChatParticipant.user_id == user_id
+        )
+    ).scalar_one_or_none()
+    if not part:
+        raise HTTPException(404, "Partecipante non trovato")
+    db.delete(part)
+    audit(db, auth, "chat.participants.remove", str(conv.id), {"user_id": user_id})
+    db.commit()
+    chat_broadcast_sync({user_id}, {"type": "conversation_removed", "conversation_id": conv.id})
+    return {"ok": True}
+
+
+@app.get("/chat/conversations/{conversation_id}/messages")
+def chat_messages(conversation_id: int, before_id: int = 0, after_id: int = 0, limit: int = 50,
+                  db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    chat_participation(db, auth, conversation_id)
+    limit = max(1, min(limit, 100))
+    stmt = select(ChatMessage).where(ChatMessage.conversation_id == conversation_id)
+    if before_id > 0:
+        stmt = stmt.where(ChatMessage.id < before_id).order_by(ChatMessage.id.desc())
+    elif after_id > 0:
+        stmt = stmt.where(ChatMessage.id > after_id).order_by(ChatMessage.id.asc())
+    else:
+        stmt = stmt.order_by(ChatMessage.id.desc())
+    rows = db.execute(stmt.limit(limit)).scalars().all()
+    if not after_id > 0:
+        rows = list(reversed(rows))
+    return [chat_message_public(db, m, auth.user_id) for m in rows]
+
+
+@app.post("/chat/conversations/{conversation_id}/messages", status_code=201)
+def chat_send_message(conversation_id: int, payload: ChatMessageIn,
+                      db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    return create_chat_message(db, auth, conversation_id, payload.body)
+
+
+@app.post("/chat/conversations/{conversation_id}/messages/upload", status_code=201)
+async def chat_send_attachment(conversation_id: int, body: str = Form(""),
+                                attachment: UploadFile = File(...),
+                                db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    # Autorizzazione prima di leggere/salvare qualsiasi contenuto.
+    chat_participation(db, auth, conversation_id)
+    data = await attachment.read(CHAT_MAX_ATTACHMENT_BYTES + 1)
+    ext, mime, safe_name = chat_validate_attachment(attachment.filename or "", data)
+    rel = f"chat_{uuid.uuid4().hex}.{ext}"
+    (CHAT_DIR / rel).write_bytes(data)
+    try:
+        return create_chat_message(db, auth, conversation_id, body, {
+            "path": rel, "name": safe_name, "type": mime, "size": len(data),
+        })
+    except Exception:
+        # Evita file orfani se il messaggio viene rifiutato.
+        try:
+            (CHAT_DIR / rel).unlink()
+        except OSError:
+            pass
+        raise
+
+
+@app.post("/chat/conversations/{conversation_id}/read")
+def chat_read(conversation_id: int, payload: ChatReadIn | None = None,
+              db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    return mark_chat_read(db, auth, conversation_id, payload.message_id if payload else None)
+
+
+@app.get("/chat/messages/{message_id}/attachment")
+def chat_attachment(message_id: int, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    msg = db.get(ChatMessage, message_id)
+    if not msg or msg.family_id != auth.family_id or not msg.attachment_path:
+        raise HTTPException(404, "Allegato non trovato")
+    chat_participation(db, auth, msg.conversation_id)
+    path = (CHAT_DIR / os.path.basename(msg.attachment_path)).resolve()
+    if path.parent != CHAT_DIR.resolve() or not path.exists():
+        raise HTTPException(404, "Allegato non disponibile")
+    mime = msg.attachment_type or "application/octet-stream"
+    return FileResponse(
+        str(path), media_type=mime, filename=msg.attachment_name or path.name,
+        content_disposition_type="inline" if mime.startswith("image/") else "attachment",
+    )
+
+
+@app.get("/chat/unread")
+def chat_unread(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    chat_ensure_defaults(db, auth)
+    rows = db.execute(
+        select(ChatConversation.id, ChatParticipant.last_read_message_id)
+        .join(ChatParticipant, ChatParticipant.conversation_id == ChatConversation.id)
+        .where(
+            ChatConversation.family_id == auth.family_id,
+            ChatParticipant.user_id == auth.user_id,
+            ChatParticipant.family_id == auth.family_id,
+        )
+    ).all()
+    counts = {}
+    total = 0
+    for conv_id, cursor in rows:
+        n = db.execute(
+            select(func.count(ChatMessage.id)).where(
+                ChatMessage.conversation_id == conv_id,
+                ChatMessage.id > (cursor or 0),
+                or_(ChatMessage.sender_id != auth.user_id, ChatMessage.sender_id.is_(None)),
+            )
+        ).scalar_one()
+        if n:
+            counts[str(conv_id)] = n
+            total += n
+    return {"total": total, "conversations": counts}
+
+
+@app.get("/chat/events")
+def chat_events(after_message: int = 0, after_receipt: int = 0,
+                db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    """Fallback polling: eventi nuovi dalla famiglia dell'utente.
+
+    Con -1 il client inizializza i cursori senza ricevere la cronologia passata.
+    """
+    max_message = db.execute(
+        select(func.max(ChatMessage.id)).where(ChatMessage.family_id == auth.family_id)
+    ).scalar_one() or 0
+    max_receipt = db.execute(
+        select(func.max(ChatReceipt.id)).where(ChatReceipt.family_id == auth.family_id)
+    ).scalar_one() or 0
+    if after_message < 0 or after_receipt < 0:
+        return {"messages": [], "receipts": [], "last_message_id": max_message, "last_receipt_id": max_receipt}
+    mine = db.execute(
+        select(ChatParticipant.conversation_id).where(
+            ChatParticipant.user_id == auth.user_id, ChatParticipant.family_id == auth.family_id
+        )
+    ).scalars().all()
+    messages = []
+    receipts = []
+    if mine:
+        msgs = db.execute(
+            select(ChatMessage).where(
+                ChatMessage.family_id == auth.family_id,
+                ChatMessage.conversation_id.in_(mine),
+                ChatMessage.id > after_message,
+            ).order_by(ChatMessage.id.asc()).limit(100)
+        ).scalars().all()
+        messages = [chat_message_public(db, m, auth.user_id) for m in msgs]
+        recs = db.execute(
+            select(ChatReceipt).join(ChatMessage, ChatMessage.id == ChatReceipt.message_id).where(
+                ChatReceipt.family_id == auth.family_id,
+                ChatReceipt.id > after_receipt,
+                ChatMessage.conversation_id.in_(mine),
+            ).order_by(ChatReceipt.id.asc()).limit(100)
+        ).scalars().all()
+        receipts = [{"id": r.id, "message_id": r.message_id, "user_id": r.user_id} for r in recs]
+    last_message = max([m["id"] for m in messages] + [after_message])
+    last_receipt = max([r["id"] for r in receipts] + [after_receipt])
+    return {"messages": messages, "receipts": receipts,
+            "last_message_id": last_message, "last_receipt_id": last_receipt}
+
+
+@app.get("/admin/chat/permissions")
+def admin_chat_permissions(db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    users = db.execute(select(User).where(User.family_id == auth.family_id).order_by(User.id)).scalars().all()
+    return [{
+        "id": u.id, "name": u.name, "role": u.role, "active": u.active,
+        "avatar": chat_avatar_for(db, auth.family_id, u),
+        "can_chat": u.role == "admin" or (
+            (p := chat_permission_for(db, auth.family_id, u.id)) is None or bool(p.can_chat)
+        ),
+        "peer_chat": bool((p := chat_permission_for(db, auth.family_id, u.id)) and p.peer_chat),
+    } for u in users]
+
+
+@app.api_route("/admin/chat/permissions/{user_id}", methods=["PUT", "PATCH"])
+def admin_set_chat_permission(user_id: int, payload: ChatPermissionIn,
+                              db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    user = db.get(User, user_id)
+    if not user or user.family_id != auth.family_id:
+        raise HTTPException(404, "Utente non trovato nella famiglia")
+    if user.id == auth.user_id and payload.can_chat is False:
+        raise HTTPException(400, "Non puoi disabilitare la chat dell'amministratore")
+    row = chat_permission_for(db, auth.family_id, user_id, create=True)
+    if payload.can_chat is not None:
+        row.can_chat = bool(payload.can_chat)
+    if payload.peer_chat is not None:
+        row.peer_chat = bool(payload.peer_chat)
+    row.updated_by = auth.user_id
+    audit(db, auth, "chat.permission.update", str(user_id), {
+        "can_chat": row.can_chat, "peer_chat": row.peer_chat,
+    })
+    db.commit()
+    return {"ok": True, "user_id": user_id, "can_chat": row.can_chat, "peer_chat": row.peer_chat}
+
+
+@app.get("/admin/chat/conversations")
+def admin_chat_conversations(db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    rows = db.execute(
+        select(ChatConversation).where(ChatConversation.family_id == auth.family_id)
+        .order_by(ChatConversation.id.desc())
+    ).scalars().all()
+    out = []
+    for conv in rows:
+        parts = db.execute(
+            select(ChatParticipant).where(ChatParticipant.conversation_id == conv.id)
+        ).scalars().all()
+        user_ids = [p.user_id for p in parts]
+        last = db.execute(
+            select(ChatMessage.id).where(ChatMessage.conversation_id == conv.id)
+            .order_by(ChatMessage.id.desc())
+        ).scalar_one_or_none()
+        out.append({
+            "id": conv.id, "kind": conv.kind, "name": conv.name or "", "active": conv.active,
+            "participants": user_ids, "message_count": db.execute(
+                select(func.count(ChatMessage.id)).where(ChatMessage.conversation_id == conv.id)
+            ).scalar_one(),
+            "last_message_id": last or 0,
+        })
+    return out
+
+
+@app.delete("/admin/chat/conversations/{conversation_id}")
+def admin_delete_chat(conversation_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    conv = db.get(ChatConversation, conversation_id)
+    if not conv or conv.family_id != auth.family_id:
+        raise HTTPException(404, "Conversazione non trovata")
+    paths = db.execute(
+        select(ChatMessage.attachment_path).where(
+            ChatMessage.conversation_id == conv.id, ChatMessage.attachment_path.isnot(None)
+        )
+    ).scalars().all()
+    audience = set(db.execute(
+        select(ChatParticipant.user_id).where(ChatParticipant.conversation_id == conv.id)
+    ).scalars().all())
+    db.delete(conv)
+    audit(db, auth, "chat.conversation.delete", str(conv.id))
+    db.commit()
+    for rel in paths:
+        try:
+            (CHAT_DIR / os.path.basename(rel)).unlink()
+        except OSError:
+            pass
+    chat_broadcast_sync(audience, {"type": "conversation_removed", "conversation_id": conv.id})
+    return {"ok": True}
+
+
+def chat_ws_action(user_id: int, data: dict):
+    """Esegue azioni WebSocket usando una sessione dedicata e la stessa autorizzazione HTTP."""
+    db = SessionLocal()
+    try:
+        user = db.get(User, user_id)
+        if not user or not user.active:
+            return
+        auth = Auth(user.id, user.family_id, user.role, user.name)
+        if not chat_user_allowed(user, chat_permission_for(db, auth.family_id, auth.user_id)):
+            return
+        kind = data.get("type")
+        cid = int(data.get("conversation_id") or 0)
+        if kind == "send":
+            create_chat_message(db, auth, cid, str(data.get("body") or ""))
+        elif kind == "read":
+            mid = data.get("message_id")
+            mark_chat_read(db, auth, cid, int(mid) if mid else None)
+    except Exception:
+        db.rollback()
+    finally:
+        db.close()
+
+
+@app.websocket("/ws/chat")
+async def chat_websocket(websocket: WebSocket):
+    # Nessun token o dato sensibile viene scritto nei log. Preferiamo l'header
+    # Bearer (non finisce nei log del reverse proxy); la query resta compatibilità.
+    auth_header = websocket.headers.get("authorization", "")
+    token = auth_header.split(" ", 1)[1].strip() if auth_header.lower().startswith("bearer ") else ""
+    if not token:
+        token = websocket.query_params.get("token", "")
+    if not token:
+        await websocket.close(code=1008)
+        return
+    db = SessionLocal()
+    user_id = 0
+    try:
+        try:
+            payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+            user_id = int(payload["sub"])
+        except Exception:
+            await websocket.close(code=1008)
+            return
+        user = db.get(User, user_id)
+        if not user or not user.active or not chat_user_allowed(
+            user, chat_permission_for(db, user.family_id, user.id)
+        ):
+            await websocket.close(code=1008)
+            return
+        await websocket.accept()
+        global _chat_loop
+        _chat_loop = asyncio.get_running_loop()
+        _chat_connections.setdefault(user_id, set()).add(websocket)
+        await websocket.send_json({"type": "hello", "user_id": user_id})
+        while True:
+            raw = await websocket.receive_text()
+            try:
+                data = json.loads(raw)
+            except Exception:
+                continue
+            if not isinstance(data, dict):
+                continue
+            if data.get("type") == "ping":
+                await websocket.send_json({"type": "pong"})
+            elif data.get("type") in ("send", "read"):
+                await run_in_threadpool(chat_ws_action, user_id, data)
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        if user_id:
+            sockets = _chat_connections.get(user_id)
+            if sockets:
+                sockets.discard(websocket)
+                if not sockets:
+                    _chat_connections.pop(user_id, None)
+        db.close()
+
 
 # ───────────────────────── Dispositivi / posizione / uso / regole ─────────────────────────
 

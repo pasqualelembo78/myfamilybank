@@ -21,6 +21,8 @@ class HomeActivity : BaseNavActivity() {
     private lateinit var contentRoot: LinearLayout
     private lateinit var balanceValue: TextView
     private var premiumRow: LinearLayout? = null
+    private var chatBadge: TextView? = null
+    private var chatSubtitle: TextView? = null
 
     // Shared pastel visual language for both parent and child editions.
     private val page = Color.parseColor("#F7F0FF")
@@ -49,12 +51,14 @@ class HomeActivity : BaseNavActivity() {
         setContentView(scroll)
         buildHome()
         refreshBalance()
+        refreshChatUnread()
     }
 
     override fun onResume() {
         super.onResume()
         if (SessionManager.isLoggedIn(this) && ::balanceValue.isInitialized) {
             refreshBalance()
+            refreshChatUnread()
         }
     }
 
@@ -103,6 +107,7 @@ class HomeActivity : BaseNavActivity() {
             startActivity(Intent(this, AdminBankActivity::class.java))
         })
         contentRoot.addView(balance)
+        contentRoot.addView(chatTile(true))
 
         section("La tua famiglia", family)
         contentRoot.addView(wideTile("👨‍👩‍👧‍👦", "Famiglia", "Persone e profili", blue) {
@@ -135,6 +140,7 @@ class HomeActivity : BaseNavActivity() {
             startActivity(Intent(this, MovementsActivity::class.java))
         })
         contentRoot.addView(balance)
+        contentRoot.addView(chatTile(false))
 
         section("Cosa vuoi fare oggi?", "Ogni piccolo passo è un grande traguardo!")
         contentRoot.addView(wideTile("🚀", "Attività", "Completa le missioni e guadagna MVC!", blue) {
@@ -176,6 +182,44 @@ class HomeActivity : BaseNavActivity() {
                     balanceValue.text = if (value >= 0) SessionManager.fmtEuro(value) else "—"
                 }
             }
+        }
+    }
+
+    private fun chatTile(admin: Boolean): LinearLayout {
+        val tile = wideTile("💬", if (admin) "Messaggi" else "Chat",
+            "Scrivi alla tua famiglia", lilac) {
+            startActivity(Intent(this, ChatActivity::class.java))
+        }
+        val labels = tile.getChildAt(0) as LinearLayout
+        chatSubtitle = labels.getChildAt(1) as TextView
+        chatBadge = TextView(this).apply {
+            text = "0"
+            textSize = 12f
+            setTextColor(lilac)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { rightMargin = dp(6) }
+            visibility = View.GONE
+        }
+        tile.addView(chatBadge, 1)
+        return tile
+    }
+
+    private fun refreshChatUnread() {
+        doAsync({
+            val ready = ChatApi.ensure(this)
+            if (!ready.ok) ready else ChatApi.unread(this)
+        }) { result ->
+            if (!result.ok || isFinishing) return@doAsync
+            val total = result.json().optInt("total", 0)
+            chatSubtitle?.text = if (total > 0) "$total non letti · tocca per aprire la chat"
+            else "Scrivi alla tua famiglia"
+            chatBadge?.visibility = if (total > 0) View.VISIBLE else View.GONE
+            chatBadge?.text = total.toString()
         }
     }
 
@@ -351,14 +395,4 @@ class HomeActivity : BaseNavActivity() {
         return Color.rgb(r, g, b)
     }
 
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-
-    protected fun doAsync(work: () -> ApiClient.ApiResult, then: (ApiClient.ApiResult) -> Unit) {
-        thread {
-            val result = try { work() } catch (e: Exception) {
-                ApiClient.ApiResult(false, 0, e.message ?: "Errore")
-            }
-            runOnUiThread { then(result) }
-        }
-    }
 }
