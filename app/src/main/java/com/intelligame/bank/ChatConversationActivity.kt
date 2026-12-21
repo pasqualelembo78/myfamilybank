@@ -26,7 +26,7 @@ import kotlin.concurrent.thread
 
 /** Thread WhatsApp-style: bolle, orari, stato di lettura, immagini e allegati. */
 class ChatConversationActivity : BaseNavActivity() {
-    override fun activeTab() = "Home"
+    override fun activeTab() = "Chat"
 
     private var conversationId = 0
     private lateinit var scroll: ScrollView

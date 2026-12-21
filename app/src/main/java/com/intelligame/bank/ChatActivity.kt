@@ -13,7 +13,7 @@ import org.json.JSONObject
 
 /** Rubrica e conversazioni della chat familiare (Admin: "Messaggi", User: "Chat"). */
 class ChatActivity : BaseNavActivity() {
-    override fun activeTab() = "Home"
+    override fun activeTab() = "Chat"
 
     private lateinit var list: LinearLayout
     private lateinit var status: TextView

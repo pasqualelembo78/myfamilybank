@@ -122,16 +122,18 @@ open class BaseNavActivity : AppCompatActivity() {
             setBackgroundColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
             setPadding(0, dp(4), 0, dp(6))
+            // Regola: ciò che è già un riquadro della Home non deve ripetersi
+            // nella barra bassa. Al suo posto c'è sempre l'accesso rapido alla chat.
             if (admin) {
                 addView(navItem("HOME", "\uD83C\uDF90", "#55D6A0", active == "Home") { navigateTo("Home") })
-                addView(navItem("FAMIGLIA", "\uD83D\uDC65", "#83A9FF", active == "Famiglia") { navigateTo("Famiglia") })
+                // Famiglia e Bank (già nella Home) -> Messaggi.
+                addView(navItem("MESSAGGI", "\uD83D\uDCAC", "#A322B8", active == "Chat") { navigateTo("Chat") })
                 addView(navItem("SICUREZZA", "\uD83D\uDD1F", "#FF8A80", active == "Sicurezza") { navigateTo("Sicurezza") })
-                addView(navItem("BANK", "\uD83C\uDF26", "#F2C879", active == "Bank") { navigateTo("Bank") })
                 addView(navItem("ALTRO", "\u2699\uFE0F", "#D4A5FF", active == "Altro") { showAltroMenu() })
             } else {
                 addView(navItem("HOME", "\uD83C\uDF90", "#55D6A0", active == "Home") { navigateTo("Home") })
-                addView(navItem("ATTIVIT\u00C0", "\uD83E\uDD9A", "#77C8D8", active == "Attivita") { navigateTo("Attivita") })
-                addView(navItem("PORTAFOGLIO", "\uD83D\uDCAC", "#F2C879", active == "Conti") { navigateTo("Conti") })
+                // Attività e Portafoglio (già nella Home) -> Chat.
+                addView(navItem("CHAT", "\uD83D\uDCAC", "#A322B8", active == "Chat") { navigateTo("Chat") })
                 addView(navItem("SICUREZZA", "\uD83D\uDD1F", "#FF8A80", active == "Sicurezza") { navigateTo("Sicurezza") })
                 addView(navItem("PROFILO", "\uD83D\uDC64", "#D4A5FF", active == "Profilo") { navigateTo("Profilo") })
             }
@@ -178,6 +180,7 @@ open class BaseNavActivity : AppCompatActivity() {
         if (tab == activeTab()) return
         val targetClass = when (tab) {
             "Home" -> HomeActivity::class.java
+            "Chat" -> ChatActivity::class.java
             "Conti" -> AccountsActivity::class.java
             "Famiglia" -> FamilyActivity::class.java
             "Attivita" -> ActivitiesActivity::class.java
@@ -302,7 +305,8 @@ open class BaseNavActivity : AppCompatActivity() {
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        if (activeTab() != "Home" && activeTab().isNotBlank()) navigateTo("Home") else super.onBackPressed()
+        // Le schermate chat sono top-level: il back torna alla rubrica, non salta la Home.
+        if (activeTab() !in setOf("Home", "Chat") && activeTab().isNotBlank()) navigateTo("Home") else super.onBackPressed()
     }
 
     protected fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()

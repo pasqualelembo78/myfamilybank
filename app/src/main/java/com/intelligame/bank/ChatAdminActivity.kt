@@ -14,7 +14,7 @@ import kotlin.concurrent.thread
 
 /** Gestione Admin: autorizzazioni, gruppi, partecipanti e conversazioni. */
 class ChatAdminActivity : BaseNavActivity() {
-    override fun activeTab() = "Home"
+    override fun activeTab() = "Chat"
 
     private lateinit var root: LinearLayout
     private lateinit var status: TextView
