@@ -123,6 +123,9 @@ class HomeActivity : BaseNavActivity() {
         contentRoot.addView(wideTile("✅", "Richieste", "Controlla e approva", lilac) {
             startActivity(Intent(this, ApprovalsActivity::class.java))
         })
+        contentRoot.addView(wideTile("🛍️", "Shop", "Scopri prodotti e offerte per la famiglia", aqua) {
+            startActivity(Intent(this, CommercialActivity::class.java))
+        })
         premiumRow = null
     }
 
