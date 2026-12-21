@@ -135,7 +135,7 @@ class CommercialActivity : BaseNavActivity() {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 cornerRadius = UiKit.dp(this@CommercialActivity, 14).toFloat()
-                setColor(Color.parseColor("#132A1A"))
+                setColor(Color.parseColor("#EAF7ED"))
                 setStroke(UiKit.dp(this@CommercialActivity, 1), Color.parseColor("#2E7D32"))
             }
             setPadding(UiKit.dp(this@CommercialActivity, 14), UiKit.dp(this@CommercialActivity, 12), UiKit.dp(this@CommercialActivity, 14), UiKit.dp(this@CommercialActivity, 12))
@@ -188,8 +188,8 @@ class CommercialActivity : BaseNavActivity() {
                     setTextColor(if (active) Color.WHITE else Color.parseColor(UiKit.ACCENT))
                     background = GradientDrawable().apply {
                         cornerRadius = UiKit.dp(this@CommercialActivity, 20).toFloat()
-                        setColor(Color.parseColor(if (active) "#6A1B9A" else "#23123A"))
-                        setStroke(UiKit.dp(this@CommercialActivity, 1), Color.parseColor("#6A1B9A"))
+                        setColor(Color.parseColor(if (active) "#A322B8" else "#F7F0FF"))
+                        setStroke(UiKit.dp(this@CommercialActivity, 1), Color.parseColor("#A322B8"))
                     }
                     setPadding(UiKit.dp(this@CommercialActivity, 12), UiKit.dp(this@CommercialActivity, 8), UiKit.dp(this@CommercialActivity, 12), UiKit.dp(this@CommercialActivity, 8))
                     isClickable = true; isFocusable = true
@@ -225,7 +225,7 @@ class CommercialActivity : BaseNavActivity() {
             background = GradientDrawable().apply {
                 cornerRadius = UiKit.dp(this@CommercialActivity, 14).toFloat()
                 setColor(Color.parseColor(UiKit.BG_CARD))
-                setStroke(UiKit.dp(this@CommercialActivity, 1), Color.parseColor("#2A1E45"))
+                setStroke(UiKit.dp(this@CommercialActivity, 1), Color.parseColor("#FFFFFF"))
             }
             setPadding(UiKit.dp(this@CommercialActivity, 14), UiKit.dp(this@CommercialActivity, 14), UiKit.dp(this@CommercialActivity, 14), UiKit.dp(this@CommercialActivity, 14))
         }
