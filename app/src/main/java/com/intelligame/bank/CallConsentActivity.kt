@@ -46,7 +46,7 @@ class CallConsentActivity : AppCompatActivity() {
         ))
 
         val info = TextView(this).apply {
-            text = "Le funzioni si attivano solo durante una sessione avviata. Microfono e fotocamera non vengono attivati da questa schermata; Android mostrerà la propria richiesta quando serviranno."
+            text = "Per le funzioni selezionate, Android chiederà il relativo permesso tecnico. Microfono e fotocamera si attivano solo quando parte una sessione."
             textSize = 12f
             setTextColor(Color.parseColor(UiKit.TEXT_DIM))
             setPadding(dp(14), dp(12), dp(14), dp(12))
