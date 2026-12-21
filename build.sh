@@ -190,16 +190,16 @@ EOF
 }
 
 clean_old_apks() {
-    local PUB_DIR="/var/www/huntix.it/bank"
+    local PUB_DIR="/var/www/myfamilybank"
     local targets=(
         "$ROOT_DIR/dist/MyFamilyBank-user-release.apk"
         "$ROOT_DIR/dist/MyFamilyBank-admin-release.apk"
         "$ROOT_DIR/app/build/outputs/apk/user/release/app-user-release.apk"
         "$ROOT_DIR/app/build/outputs/apk/admin/release/app-admin-release.apk"
-        "$PUB_DIR/user.apk"
-        "$PUB_DIR/admin.apk"
+        "$PUB_DIR/MyFamilyBank-user-release.apk"
+        "$PUB_DIR/MyFamilyBank-admin-release.apk"
     )
-    echo ">> Pulizia APK precedenti (dist, build release, /var)..."
+    echo ">> Pulizia APK precedenti (dist, build release, sito myfamilybank.it)..."
     for f in "${targets[@]}"; do
         if [ -f "$f" ]; then
             rm -f "$f"
@@ -238,12 +238,12 @@ build_apks() {
         "$AAPT2" dump badging "$apk" 2>/dev/null | grep '^package:' || true
     done
 
-    local PUB_DIR="/var/www/huntix.it/bank"
+    local PUB_DIR="/var/www/myfamilybank"
     mkdir -p "$PUB_DIR"
-    cp -f "$ROOT_DIR/dist/MyFamilyBank-user-release.apk" "$PUB_DIR/user.apk"
-    cp -f "$ROOT_DIR/dist/MyFamilyBank-admin-release.apk" "$PUB_DIR/admin.apk"
-    chmod 644 "$PUB_DIR/user.apk" "$PUB_DIR/admin.apk"
-    echo ">> APK copiati in $PUB_DIR (user.apk, admin.apk)"
+    cp -f "$ROOT_DIR/dist/MyFamilyBank-user-release.apk" "$PUB_DIR/MyFamilyBank-user-release.apk"
+    cp -f "$ROOT_DIR/dist/MyFamilyBank-admin-release.apk" "$PUB_DIR/MyFamilyBank-admin-release.apk"
+    chmod 644 "$PUB_DIR/MyFamilyBank-user-release.apk" "$PUB_DIR/MyFamilyBank-admin-release.apk"
+    echo ">> APK copiati in $PUB_DIR (MyFamilyBank-user-release.apk, MyFamilyBank-admin-release.apk)"
 }
 
 if [ "$ACTION" = "status" ]; then
