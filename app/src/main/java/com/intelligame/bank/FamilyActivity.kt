@@ -69,7 +69,7 @@ class FamilyActivity : BaseNavActivity() {
 
     private fun smallBtn(label: String, onClick: () -> Unit) = TextView(this).apply {
         text = label; textSize = 11f; setTextColor(Color.WHITE)
-        background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#332255")) }
+        background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#55B7B0")) }
         setPadding(dp(8), dp(8), dp(8), dp(8))
         val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f); lp.marginEnd = dp(4)
         layoutParams = lp; isClickable = true; setOnClickListener { onClick() }
