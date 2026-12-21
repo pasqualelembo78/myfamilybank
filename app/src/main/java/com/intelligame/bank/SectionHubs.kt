@@ -16,23 +16,17 @@ private fun buildHub(c: android.content.Context, title: String, emoji: String, s
     val list = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
     list.addView(UiKit.title(c, title, emoji))
     list.addView(UiKit.subtitle(c, subtitle))
-    for (it in items) {
-        val row = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
-        val status = if (it.available) "✅ Disponibile" else "⚠️ Non ancora disponibile"
-        val statusTv = TextView(c).apply { text = status; textSize = 12f; setTextColor(if (it.available) Color.parseColor("#66BB6A") else Color.parseColor("#FFCC80")) }
-        val labelTv = TextView(c).apply { text = "• ${it.label}"; textSize = 14f; setTextColor(Color.WHITE) }
-        row.addView(labelTv)
-        row.addView(statusTv)
-        if (it.open != null) {
-            val open = it.open
-            val btn = TextView(c).apply {
-                text = "Apri"; textSize = 11f; setTextColor(Color.WHITE)
-                background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#332255")) }
-                setPadding(dp(8), dp(6), dp(8), dp(6))
-                isClickable = true; setOnClickListener { open!!() }
-            }
-            row.addView(btn)
+    for (item in items) {
+        val row = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(20).toFloat(); setColor(Color.WHITE) }
+            elevation = dp(3).toFloat()
+            setPadding(dp(15), dp(14), dp(15), dp(14))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(11) }
         }
+        row.addView(TextView(c).apply { text = item.label; textSize = 15f; setTextColor(Color.parseColor("#303047")); typeface = android.graphics.Typeface.DEFAULT_BOLD })
+        row.addView(TextView(c).apply { text = if (item.available) "✓ Disponibile" else "• In preparazione"; textSize = 11f; setTextColor(if (item.available) Color.parseColor("#43A653") else Color.parseColor("#A87926")); setPadding(0, dp(5), 0, dp(8)) })
+        item.open?.let { open -> row.addView(UiKit.button(c, "Apri  ›", "#55B7B0") { open() }) }
         list.addView(row)
     }
     return list
