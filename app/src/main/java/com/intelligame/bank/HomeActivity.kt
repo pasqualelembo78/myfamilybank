@@ -54,7 +54,6 @@ class HomeActivity : BaseNavActivity() {
         super.onResume()
         if (SessionManager.isLoggedIn(this) && ::balanceValue.isInitialized) {
             refreshBalance()
-            if (!SessionManager.isAdmin()) loadPremiumStatus()
         }
     }
 
@@ -86,7 +85,6 @@ class HomeActivity : BaseNavActivity() {
         ).apply { setPadding(0, dp(5), 0, dp(18)) })
 
         if (admin) buildParentContent(family) else buildChildContent()
-        premiumRow?.let { contentRoot.addView(it) }
         contentRoot.addView(text(
             if (admin) "Piccoli gesti, grandi momenti insieme 💜"
             else "Ogni traguardo merita un sorriso! 🎉",
@@ -129,8 +127,8 @@ class HomeActivity : BaseNavActivity() {
             startActivity(Intent(this, ParentalControlActivity::class.java))
         }, tileParams())
         row2.addView(space(dp(11)))
-        row2.addView(bigTile("🎁", "Premi", "Piccole grandi gioie", lilac) {
-            startActivity(Intent(this, RewardsActivity::class.java))
+        row2.addView(bigTile("✅", "Richieste", "Controlla e approva", yellow) {
+            startActivity(Intent(this, ApprovalsActivity::class.java))
         }, tileParams())
         contentRoot.addView(row2)
 
@@ -140,11 +138,8 @@ class HomeActivity : BaseNavActivity() {
         })
         contentRoot.addView(balance)
 
-        val pending = simpleLink("✅", "Richieste da controllare", "Attività e conferme in attesa", yellow) {
-            startActivity(Intent(this, ApprovalsActivity::class.java))
-        }
-        contentRoot.addView(pending)
-
+        // Premi e ricompense restano nella gestione delle attività: la Home
+        // genitore mette in primo piano le decisioni e le richieste da approvare.
         premiumRow = null
     }
 
@@ -189,12 +184,9 @@ class HomeActivity : BaseNavActivity() {
             startActivity(Intent(this, MovementsActivity::class.java))
         })
         contentRoot.addView(balance)
-        contentRoot.addView(simpleLink("📱", "Il mio dispositivo", "Informazioni sul dispositivo collegato", aqua) {
-            startActivity(Intent(this, DeviceStatusActivity::class.java))
-        })
-
-        premiumRow = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        loadPremiumStatus()
+        // Le impostazioni del dispositivo restano nel Profilo/Sicurezza:
+        // la Home del figlio mostra solo azioni e informazioni utili a lui.
+        premiumRow = null
     }
 
     private fun refreshBalance() {
