@@ -23,6 +23,7 @@ class CallConsentActivity : AppCompatActivity() {
     private lateinit var ambient: CheckBox
     private lateinit var video: CheckBox
     private var saving = false
+    private val fromSettings: Boolean by lazy { intent.getBooleanExtra("from_settings", false) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -129,6 +130,7 @@ class CallConsentActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
+        if (fromSettings) { finish(); return }
         if (CallConsentStore.isSetupDone(this)) goHome() else super.onBackPressed()
     }
 
@@ -150,7 +152,10 @@ class CallConsentActivity : AppCompatActivity() {
                 video.isChecked = o.optBoolean("video", false)
                 status.text = "Preferenze già salvate. Puoi modificarle qui."
             } else {
-                status.text = "Nessuna funzione audio/video è stata ancora autorizzata."
+                audio.isChecked = false
+                ambient.isChecked = false
+                video.isChecked = false
+                status.text = "Nessuna funzione audio/video è stata autorizzata."
             }
         }
     }
@@ -215,7 +220,7 @@ class CallConsentActivity : AppCompatActivity() {
             if (enabled) {
                 CallConsentStore.markGranted(this, audio.isChecked, ambient.isChecked, video.isChecked)
                 toast("Preferenze salvate")
-                goHome()
+                if (fromSettings) finish() else goHome()
             } else {
                 CallConsentStore.markRevoked(this)
                 toast("Consenso revocato")
