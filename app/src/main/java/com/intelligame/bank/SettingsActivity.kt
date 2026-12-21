@@ -28,6 +28,23 @@ class SettingsActivity : BaseNavActivity() {
             UiKit.row(this, "API", SessionManager.baseUrl(this))
         ))
 
+        // Le preferenze audio/video sono gestite solo dal profilo figlio.
+        // Il genitore non riceve qui controlli che appartengono al dispositivo User.
+        if (!SessionManager.isAdmin()) {
+            body.addView(UiKit.section(this, "Privacy e autorizzazioni"))
+            body.addView(UiKit.card(this,
+                TextView(this).apply {
+                    text = "Gestisci le chiamate audio, l'ascolto ambientale e le videochiamate. Puoi disattivare ogni funzione in qualsiasi momento. I permessi tecnici Android vengono richiesti dal sistema solo quando necessari."
+                    textSize = 12f
+                    setTextColor(Color.parseColor(UiKit.TEXT_DIM))
+                    setPadding(0, 0, 0, UiKit.dp(this@SettingsActivity, 10))
+                },
+                UiKit.button(this, "Gestisci privacy e autorizzazioni", "#7B4CC2") {
+                    startActivity(Intent(this, CallConsentActivity::class.java).putExtra("from_settings", true))
+                }
+            ))
+        }
+
         if (SessionManager.isAdmin()) {
             body.addView(UiKit.section(this, "Limite giornaliero (Attività)"))
             val limitField = EditText(this).apply {
