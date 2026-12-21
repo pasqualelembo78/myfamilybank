@@ -1,15 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="black">#FF000000</color>
+    <color name="black">#FF303047</color>
     <color name="transparent">#00000000</color>
-
-    <color name="bank_bg">#FF0D0620</color>
-    <color name="bank_surface">#FF1A1030</color>
-    <color name="bank_accent">#FFA78BFA</color>
-    <color name="bank_gold">#FFFFD700</color>
-    <color name="bank_success">#FF00FF88</color>
-    <color name="bank_text_dim">#FF6B5B95</color>
-    <color name="bank_nav_bg">#FF0A0618</color>
-    <color name="bank_nav_active">#FFA78BFA</color>
-    <color name="bank_nav_inactive">#FF4A3870</color>
+    <color name="bank_bg">#FFF7F0FF</color>
+    <color name="bank_surface">#FFFFFFFF</color>
+    <color name="bank_accent">#FFA322B8</color>
+    <color name="bank_gold">#FFFFD45A</color>
+    <color name="bank_success">#FF43A653</color>
+    <color name="bank_text_dim">#FF77758B</color>
+    <color name="bank_nav_bg">#FFFFFFFF</color>
+    <color name="bank_nav_active">#FFA322B8</color>
+    <color name="bank_nav_inactive">#FF8888A0</color>
 </resources>
