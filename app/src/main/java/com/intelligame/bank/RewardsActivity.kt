@@ -22,7 +22,7 @@ class RewardsActivity : BaseNavActivity() {
         list.addView(UiKit.title(this, if (admin) "Catalogo premi" else "Premi", "🎁"))
         list.addView(UiKit.subtitle(this, if (admin) "Crea e gestisci i premi della famiglia" else "Scegli un premio da richiedere"))
         list.addView(status)
-        if (admin) list.addView(UiKit.button(this, "➕ Nuovo premio", "#6A1B9A") { showCreate() })
+        if (admin) list.addView(UiKit.button(this, "➕ Nuovo premio", "#A322B8") { showCreate() })
         headerViews = list.childCount
         setContentView(UiKit.scroll(this, list))
         load()
@@ -54,7 +54,7 @@ class RewardsActivity : BaseNavActivity() {
                         actions.addView(smallBtn("🗑️ Elimina") { confirmDeleteReward(r.optInt("id"), r.optString("name")) })
                         card.addView(actions)
                     } else {
-                        card.addView(UiKit.button(this, "Richiedi premio", "#6A1B9A") { requestReward(r.optInt("id")) })
+                        card.addView(UiKit.button(this, "Richiedi premio", "#A322B8") { requestReward(r.optInt("id")) })
                     }
                     list.addView(card)
                 }
@@ -64,7 +64,7 @@ class RewardsActivity : BaseNavActivity() {
 
     private fun smallBtn(label: String, onClick: () -> Unit) = TextView(this).apply {
         text = label; textSize = 11f; setTextColor(Color.WHITE)
-        background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#332255")) }
+        background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#55B7B0")) }
         setPadding(dp(8), dp(8), dp(8), dp(8))
         val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f); lp.marginEnd = dp(4)
         layoutParams = lp; isClickable = true; setOnClickListener { onClick() }
