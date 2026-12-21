@@ -4484,21 +4484,20 @@ def wb_installed(payload: InstalledIn, db: Session = Depends(get_db), auth: Auth
 
 @app.post("/wb/installed/sync")
 def sync_installed(payload: InstalledIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
-    # Solo il dispositivo del figlio può sostituire il proprio elenco: un genitore
-    # sincronizzerebbe le app del proprio telefono e corromperebbe il registro.
-    if auth.is_admin:
-        raise HTTPException(403, "L'elenco app può essere inviato solo dal dispositivo del figlio")
+    # Merge: aggiunge le app non ancora presenti senza togliere quelle già
+    # inviate dal dispositivo del figlio (o da un'altra sincronizzazione).
     child = require_own_child(db, auth, payload.child_id)
-    packages = []
+    known = {r for r in db.execute(
+        select(InstalledApp.package_name).where(InstalledApp.child_id == child.id)).scalars()}
+    added = 0
     for p in payload.packages:
         p = (p or "").strip()
-        if p:
-            packages.append(p[:200])
-    db.execute(delete(InstalledApp).where(InstalledApp.child_id == child.id))
-    for p in packages:
-        db.add(InstalledApp(family_id=auth.family_id, child_id=child.id, package_name=p))
+        if p and p[:200] not in known:
+            db.add(InstalledApp(family_id=auth.family_id, child_id=child.id, package_name=p[:200]))
+            known.add(p[:200])
+            added += 1
     db.commit()
-    return {"ok": True, "installed": len(packages)}
+    return {"ok": True, "added": added}
 
 
 @app.get("/admin/wb/installed")

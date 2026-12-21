@@ -2,6 +2,7 @@ package com.intelligame.bank
 
 import android.graphics.Color
 import android.os.Bundle
+import android.content.pm.PackageManager
 import android.content.pm.PackageManager.PackageInfoFlags
 import android.view.Gravity
 import android.view.View
@@ -59,7 +60,7 @@ class DigitalWellbeingActivity : BaseNavActivity() {
         root.addView(UiKit.section(this, "App del figlio"))
         appsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(UiKit.card(this, appsBox!!))
-        root.addView(UiKit.button(this, "Sincronizza app ora (disinstallate = rimosse)", "#00897B") { syncInstalledNow() })
+        root.addView(UiKit.button(this, "Sincronizza app ora (merge)", "#00897B") { syncInstalledNow() })
 
         root.addView(UiKit.section(this, "Limiti"))
         totalLimitInput = EditText(this).apply { hint = "Limite giornaliero totale (minuti)"; setText("120") }
@@ -133,7 +134,7 @@ class DigitalWellbeingActivity : BaseNavActivity() {
         } catch (_: Exception) { emptyList<String>() }
         val p = JSONObject().put("child_id", cid).put("packages", installed)
         doAsync({ ApiClient.postJson(this, "/wb/installed/sync", p) }) { r ->
-            toast(if (r.ok) "App sincronizzate (${installed.size})" else r.message())
+            toast(if (r.ok) "Elenco aggiornato (${r.json().optInt("added", 0)} nuove app)" else r.message())
             loadInstalled()
         }
     }

@@ -113,3 +113,6 @@ def test_installed_apps(client):
     assert r.json()["added"] == 2
     state = client.get("/wb/state", headers=auth(child_token)).json()
     assert state["blocked_now"] is not None
+
+    listed = client.get(f"/admin/wb/installed?child_id={child_id}", headers=auth(admin)).json()
+    assert sorted(a["package_name"] for a in listed) == ["com.a", "com.b"]

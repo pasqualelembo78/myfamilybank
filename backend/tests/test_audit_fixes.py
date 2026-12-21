@@ -3,12 +3,40 @@ from conftest import auth, register_family
 
 
 
-def test_admin_cannot_sync_installed_apps(client):
+
+
+def test_admin_can_sync_installed_apps(client):
+    # Dopo l'audit il sync è un merge ed è disponibile anche per l'admin:
+    # l'admin può inviare l'elenco delle proprie app del telefono, che vengono
+    # aggiunte senza togliere quelle già presenti.
     admin, child_token, child_id = register_family(client, "wb-sync-admin@test.local")
-    # L'endpoint è riservato al dispositivo del figlio.
     r = client.post("/wb/installed/sync", headers=auth(admin),
                     json={"child_id": child_id, "packages": ["com.x"]})
-    assert r.status_code == 403, r.text
+    assert r.status_code == 200, r.text
+    assert r.json()["added"] == 1
+    listed = client.get(f"/admin/wb/installed?child_id={child_id}", headers=auth(admin)).json()
+    assert [a["package_name"] for a in listed] == ["com.x"]
+
+
+def test_sync_installed_is_merge(client):
+    admin, child_token, child_id = register_family(client, "wb-sync-merge@test.local")
+    r = client.post("/wb/installed", headers=auth(child_token),
+                    json={"child_id": child_id, "packages": ["com.a"]})
+    assert r.status_code == 200, r.text
+    # Sincronizzazione successiva: aggiunge solo le app nuove.
+    r = client.post("/wb/installed/sync", headers=auth(admin),
+                    json={"child_id": child_id, "packages": ["com.b"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["added"] == 1
+    listed = client.get(f"/admin/wb/installed?child_id={child_id}", headers=auth(admin)).json()
+    assert sorted(a["package_name"] for a in listed) == ["com.a", "com.b"]
+    # Una seconda sync con lo stesso elenco non toglie nulla.
+    r = client.post("/wb/installed/sync", headers=auth(admin),
+                    json={"child_id": child_id, "packages": ["com.b"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["added"] == 0
+    listed = client.get(f"/admin/wb/installed?child_id={child_id}", headers=auth(admin)).json()
+    assert sorted(a["package_name"] for a in listed) == ["com.a", "com.b"]
 
 
 def test_cross_family_delete_endpoints_are_blocked(client):

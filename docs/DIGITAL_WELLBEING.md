@@ -60,10 +60,11 @@ Endpoint principali (tutto autenticato via Bearer JWT):
   top app, app bloccate, programmi programmati, superamenti).
 - `ParentalControlActivity` espone il link alla dashboard genitore.
 - L'elenco delle app installate viene inviato dal **dispositivo del figlio**
-  (`UsageCollectorService` → `/wb/installed`). Il pulsante "Aggiorna elenco
-  app" nella dashboard ora avvisa di avviare la raccolta sul dispositivo del
-  figlio; l'endpoint `/wb/installed/sync` è riservato al dispositivo del
-  figlio e rifiuta le chiamate da admin (403).
+  (`UsageCollectorService` → `/wb/installed`).
+- Il pulsante "Sincronizza app ora (merge)" nella dashboard invia l'elenco
+  corrente (anche dallo stesso telefono del genitore); l'endpoint
+  `/wb/installed/sync` è un **merge**: aggiunge solo le app non ancora
+  presenti e non toglie quelle già registrate.
 
 ## Permessi e configurazione manuale richiesta
 
