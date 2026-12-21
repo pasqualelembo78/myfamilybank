@@ -161,7 +161,7 @@ class ChildProfileActivity : BaseNavActivity() {
                         val open = it.open
                         val btn = TextView(this).apply {
                             text = "Apri"; textSize = 11f; setTextColor(Color.WHITE)
-                            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#332255")) }
+                            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(Color.parseColor("#55B7B0")) }
                             setPadding(dp(8), dp(6), dp(8), dp(6))
                             isClickable = true; setOnClickListener { open!!() }
                         }
