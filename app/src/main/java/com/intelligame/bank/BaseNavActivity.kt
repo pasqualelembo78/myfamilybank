@@ -117,26 +117,29 @@ open class BaseNavActivity : AppCompatActivity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#0A0618"))
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            setPadding(dp(4), dp(0), dp(6), dp(0))
+            setPadding(0, dp(4), 0, dp(6))
             if (admin) {
-                addView(navItem("HOME", "\uD83C\uDF90", active == "Home") { navigateTo("Home") })
-                addView(navItem("FAMIGLIA", "\uD83D\uDC65", active == "Famiglia") { navigateTo("Famiglia") })
-                addView(navItem("SICUREZZA", "\uD83D\uDD1F", active == "Sicurezza") { navigateTo("Sicurezza") })
-                addView(navItem("BANK", "\uD83C\uDF26", active == "Bank") { navigateTo("Bank") })
-                addView(navItem("ALTRO", "\u2699\uFE0F", active == "Altro") { showAltroMenu() })
+                addView(navItem("HOME", "\uD83C\uDF90", "#55D6A0", active == "Home") { navigateTo("Home") })
+                addView(navItem("FAMIGLIA", "\uD83D\uDC65", "#83A9FF", active == "Famiglia") { navigateTo("Famiglia") })
+                addView(navItem("SICUREZZA", "\uD83D\uDD1F", "#FF8A80", active == "Sicurezza") { navigateTo("Sicurezza") })
+                addView(navItem("BANK", "\uD83C\uDF26", "#F2C879", active == "Bank") { navigateTo("Bank") })
+                addView(navItem("ALTRO", "\u2699\uFE0F", "#D4A5FF", active == "Altro") { showAltroMenu() })
             } else {
-                addView(navItem("HOME", "\uD83C\uDF90", active == "Home") { navigateTo("Home") })
-                addView(navItem("ATTIVIT\u00C0", "\uD83E\uDD9A", active == "Attivita") { navigateTo("Attivita") })
-                addView(navItem("PORTAFOGLIO", "\uD83D\uDCAC", active == "Conti") { navigateTo("Conti") })
-                addView(navItem("SICUREZZA", "\uD83D\uDD1F", active == "Sicurezza") { navigateTo("Sicurezza") })
-                addView(navItem("PROFILO", "\uD83D\uDC64", active == "Profilo") { navigateTo("Profilo") })
+                addView(navItem("HOME", "\uD83C\uDF90", "#55D6A0", active == "Home") { navigateTo("Home") })
+                addView(navItem("ATTIVIT\u00C0", "\uD83E\uDD9A", "#77C8D8", active == "Attivita") { navigateTo("Attivita") })
+                addView(navItem("PORTAFOGLIO", "\uD83D\uDCAC", "#F2C879", active == "Conti") { navigateTo("Conti") })
+                addView(navItem("SICUREZZA", "\uD83D\uDD1F", "#FF8A80", active == "Sicurezza") { navigateTo("Sicurezza") })
+                addView(navItem("PROFILO", "\uD83D\uDC64", "#D4A5FF", active == "Profilo") { navigateTo("Profilo") })
             }
         }
     }
 
-    private fun navItem(label: String, icon: String, isActive: Boolean, onClick: () -> Unit): LinearLayout {
-        val color = if (isActive) "#A78BFA" else "#4A3870"
+    private fun navItem(label: String, icon: String, colorHex: String, isActive: Boolean, onClick: () -> Unit): LinearLayout {
+        val base = Color.parseColor(colorHex)
+        // Tab attiva: colore pieno. Tab inattive: stesso colore attenuato, così restano riconoscibili.
+        val color = if (isActive) base else Color.argb(150, Color.red(base), Color.green(base), Color.blue(base))
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
@@ -151,14 +154,19 @@ open class BaseNavActivity : AppCompatActivity() {
                 text = label
                 textSize = 9f
                 gravity = Gravity.CENTER
-                setTextColor(Color.parseColor(color))
+                setTextColor(color)
                 typeface = if (isActive) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             })
             if (isActive) {
                 addView(View(this@BaseNavActivity).apply {
-                    layoutParams = LinearLayout.LayoutParams(dp(20), dp(3))
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    background = GradientDrawable().apply { setColor(Color.parseColor(color)); setShape(GradientDrawable.RECTANGLE) }
+                    layoutParams = LinearLayout.LayoutParams(dp(20), dp(3)).apply {
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        topMargin = dp(2)
+                    }
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(2).toFloat()
+                        setColor(base)
+                    }
                 })
             }
         }
