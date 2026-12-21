@@ -13,16 +13,17 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.NestedScrollView
 
+/** Shared pastel family design system used by both Admin and Kids screens. */
 object UiKit {
+    const val BG = "#F7F0FF"
+    const val BG_CARD = "#FFFFFF"
+    const val ACCENT = "#A322B8"
+    const val GREEN = "#43A653"
+    const val TEXT_DIM = "#77758B"
 
-    const val BG = "#0D0620"
-    const val BG_CARD = "#1A1030"
-    const val ACCENT = "#A78BFA"
-    const val GREEN = "#00FF88"
-    const val TEXT_DIM = "#6B5B95"
+    private val ink = Color.parseColor("#303047")
 
     fun themed(c: Context, res: Int) = ContextCompat.getColor(c, res)
-
     fun dp(c: Context, v: Int) = (v * c.resources.displayMetrics.density).toInt()
 
     fun applyWindowInsets(view: View) {
@@ -36,52 +37,58 @@ object UiKit {
     fun scroll(c: Context, vararg children: View): NestedScrollView {
         val root = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 16))
+            setPadding(dp(c, 18), dp(c, 16), dp(c, 18), dp(c, 22))
         }
-        children.forEach { root.addView(it) }
+        children.forEach { child ->
+            val lp = child.layoutParams
+            if (lp == null) root.addView(child) else root.addView(child, lp)
+        }
         return NestedScrollView(c).apply {
-            setBackgroundColor(themed(c, R.color.bank_bg))
+            setFillViewport(true)
+            setBackgroundColor(Color.parseColor(BG))
             addView(root)
             applyWindowInsets(this)
         }
     }
 
-    fun title(c: Context, text: String, emoji: String = "🏦"): TextView = TextView(c).apply {
+    fun title(c: Context, text: String, emoji: String = "🏡"): TextView = TextView(c).apply {
         this.text = "$emoji  $text"
-        textSize = 22f
-        setTextColor(Color.WHITE)
-        typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
-        setPadding(0, 0, 0, dp(c, 12))
+        textSize = 25f
+        setTextColor(ink)
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        setPadding(0, dp(c, 4), 0, dp(c, 7))
     }
 
     fun subtitle(c: Context, text: String): TextView = TextView(c).apply {
         this.text = text
-        textSize = 12f
-        setTextColor(themed(c, R.color.bank_text_dim))
-        setPadding(0, 0, 0, dp(c, 12))
+        textSize = 13f
+        setTextColor(Color.parseColor(TEXT_DIM))
+        setPadding(0, 0, 0, dp(c, 16))
     }
 
     fun card(c: Context, vararg children: View): LinearLayout {
         val inner = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
-                cornerRadius = dp(c, 14).toFloat()
-                setColor(themed(c, R.color.bank_surface))
+                cornerRadius = dp(c, 22).toFloat()
+                setColor(Color.WHITE)
             }
-            setPadding(dp(c, 14), dp(c, 14), dp(c, 14), dp(c, 14))
+            elevation = dp(c, 3).toFloat()
+            setPadding(dp(c, 16), dp(c, 15), dp(c, 16), dp(c, 15))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(c, 13) }
         }
         children.forEach { inner.addView(it) }
-        return inner.also {
-            (it.layoutParams as? LinearLayout.LayoutParams)?.bottomMargin = dp(c, 12)
-        }
+        return inner
     }
 
     fun section(c: Context, text: String): TextView = TextView(c).apply {
         this.text = text
-        textSize = 13f
-        setTextColor(themed(c, R.color.bank_accent))
+        textSize = 18f
+        setTextColor(ink)
         typeface = Typeface.DEFAULT_BOLD
-        setPadding(0, dp(c, 6), 0, dp(c, 6))
+        setPadding(0, dp(c, 8), 0, dp(c, 8))
     }
 
     fun row(c: Context, label: String, value: String = ""): LinearLayout =
@@ -89,16 +96,15 @@ object UiKit {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(c, 8) }
             addView(TextView(c).apply {
-                text = label; textSize = 13f; setTextColor(Color.WHITE)
+                text = label; textSize = 13f; setTextColor(ink)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
             if (value.isNotBlank()) {
                 addView(TextView(c).apply {
-                    text = value; textSize = 13f; setTextColor(themed(c, R.color.bank_accent))
+                    text = value; textSize = 13f; setTextColor(Color.parseColor(ACCENT))
                     typeface = Typeface.DEFAULT_BOLD
                 })
             }
@@ -112,18 +118,17 @@ object UiKit {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             background = GradientDrawable().apply {
-                cornerRadius = dp(c, 12).toFloat(); setColor(parseColorSafe(color))
+                cornerRadius = dp(c, 18).toFloat(); setColor(parseColorSafe(color))
             }
-            setPadding(dp(c, 12), dp(c, 12), dp(c, 12), dp(c, 12))
+            setPadding(dp(c, 15), dp(c, 14), dp(c, 15), dp(c, 14))
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(c, 10) }
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(c, 11) }
             isClickable = true; isFocusable = true
             setOnClickListener { onClick() }
             addView(TextView(c).apply {
                 text = label; textSize = 14f; setTextColor(Color.WHITE)
-                typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+                typeface = Typeface.create("sans-serif", Typeface.BOLD)
             })
         }
 
@@ -132,23 +137,23 @@ object UiKit {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
             setPadding(dp(c, 20), dp(c, 28), dp(c, 20), dp(c, 28))
             background = GradientDrawable().apply {
-                cornerRadius = dp(c, 14).toFloat(); setColor(themed(c, R.color.bank_surface))
+                cornerRadius = dp(c, 22).toFloat(); setColor(Color.WHITE)
             }
+            elevation = dp(c, 3).toFloat()
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(c, 12) }
-            addView(TextView(c).apply { text = "🏦"; textSize = 40f; gravity = Gravity.CENTER })
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(c, 13) }
+            addView(TextView(c).apply { text = "✨"; textSize = 40f; gravity = Gravity.CENTER })
             addView(TextView(c).apply {
-                text = feature; textSize = 16f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                text = feature; textSize = 17f; setTextColor(ink); gravity = Gravity.CENTER
                 typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(c, 8), 0, 0)
             })
             addView(TextView(c).apply {
-                text = desc; textSize = 12f; setTextColor(themed(c, R.color.bank_text_dim))
+                text = desc; textSize = 12f; setTextColor(Color.parseColor(TEXT_DIM))
                 gravity = Gravity.CENTER; setPadding(dp(c, 8), dp(c, 6), dp(c, 8), 0)
             })
             addView(TextView(c).apply {
-                text = "⚙️ In preparazione"; textSize = 11f; setTextColor(themed(c, R.color.bank_accent))
+                text = "In preparazione"; textSize = 11f; setTextColor(Color.parseColor(ACCENT))
                 gravity = Gravity.CENTER; setPadding(0, dp(c, 10), 0, 0)
             })
         }
@@ -157,22 +162,21 @@ object UiKit {
                vararg actions: View): LinearLayout = LinearLayout(c).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setBackgroundColor(themed(c, R.color.bank_surface))
-        setPadding(dp(c, 10), dp(c, 8), dp(c, 10), dp(c, 8))
-        layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        if (onBack != null) {
-            addView(backButton(c, "←", onBack).apply {
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT)
-            })
+        background = GradientDrawable().apply {
+            cornerRadius = dp(c, 20).toFloat()
+            setColor(Color.WHITE)
         }
+        elevation = dp(c, 2).toFloat()
+        setPadding(dp(c, 10), dp(c, 9), dp(c, 10), dp(c, 9))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(c, 14) }
+        if (onBack != null) addView(backButton(c, "←", onBack))
         addView(TextView(c).apply {
-            text = "🏦  $title"
+            text = title
             textSize = 18f
-            setTextColor(Color.WHITE)
-            typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
+            setTextColor(ink)
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setPadding(dp(c, 8), 0, dp(c, 8), 0)
         })
@@ -181,29 +185,23 @@ object UiKit {
 
     fun backButton(c: Context, label: String = "← Indietro",
                    onBack: () -> Unit): TextView = TextView(c).apply {
-        text = label
-        textSize = 13f
-        setTextColor(themed(c, R.color.bank_accent))
+        text = label; textSize = 13f
+        setTextColor(Color.parseColor(ACCENT))
         setPadding(dp(c, 12), dp(c, 10), dp(c, 12), dp(c, 10))
-        isClickable = true
-        isFocusable = true
+        isClickable = true; isFocusable = true
         setOnClickListener { onBack() }
     }
 
     fun chip(c: Context, label: String, onClick: () -> Unit): TextView = TextView(c).apply {
-        text = label
-        textSize = 12f
-        setTextColor(Color.WHITE)
+        text = label; textSize = 12f; setTextColor(Color.WHITE)
         background = GradientDrawable().apply {
-            cornerRadius = dp(c, 10).toFloat()
-            setColor(themed(c, R.color.bank_accent))
+            cornerRadius = dp(c, 14).toFloat(); setColor(Color.parseColor("#55B7B0"))
         }
-        setPadding(dp(c, 10), dp(c, 6), dp(c, 10), dp(c, 6))
+        setPadding(dp(c, 12), dp(c, 8), dp(c, 12), dp(c, 8))
         layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(c, 6) }
-        isClickable = true
-        isFocusable = true
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { rightMargin = dp(c, 6) }
+        isClickable = true; isFocusable = true
         setOnClickListener { onClick() }
     }
 }
