@@ -62,6 +62,8 @@ object SessionManager {
 
     fun fmtMvc(cents: Int): String = String.format(java.util.Locale.ITALY, "%.2f MVC", cents / 1.0)
 
+    fun fmtEuro(cents: Int): String = String.format(java.util.Locale.ITALY, "%.2f €", cents / 100.0)
+
     // Mostra sia il valore in MVC che l'equivalente in EUR (1 EUR = 100 MVC).
     // Il parametro è il conteggio di MVC dell'importo.
     fun fmtAmount(cents: Int): String {
