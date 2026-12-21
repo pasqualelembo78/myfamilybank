@@ -35,11 +35,11 @@ class AppLogActivity : BaseNavActivity() {
         logView = TextView(this).apply {
             text = ""
             textSize = 11f
-            setTextColor(Color.parseColor("#D7D0E8"))
+            setTextColor(Color.parseColor("#303047"))
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            setBackgroundColor(Color.parseColor("#120B22"))
+            setBackgroundColor(Color.parseColor("#F7F0FF"))
         }
         root.addView(UiKit.card(this, logView!!))
 
