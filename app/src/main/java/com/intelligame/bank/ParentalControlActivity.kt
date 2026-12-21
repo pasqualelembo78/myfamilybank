@@ -98,7 +98,7 @@ class ParentalControlActivity : BaseNavActivity() {
         root.addView(UiKit.section(this, "Verifica live · consenso iniziale per audio, video e ascolto ambientale"))
         val callRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         callRow.addView(halfButton("🎙️ Chiamata audio", "#3F51B5") { showCallDialog("audio") })
-        callRow.addView(halfButton("👂 Ascolto ambientale", "#6A1B9A") { showCallDialog("ambient") })
+        callRow.addView(halfButton("👂 Ascolto ambientale", "#A322B8") { showCallDialog("ambient") })
         callRow.addView(halfButton("📹 Video", "#00897B") { showCallDialog("video") })
         root.addView(callRow)
         root.addView(UiKit.button(this, "Apri richieste / sessioni", "#1565C0") {
@@ -133,7 +133,7 @@ class ParentalControlActivity : BaseNavActivity() {
 
         // Azioni extra in fondo.
         root.addView(UiKit.section(this, "Altro"))
-        root.addView(UiKit.button(this, "📱 Digital Wellbeing (dashboard genitore)", "#6A1B9A") {
+        root.addView(UiKit.button(this, "📱 Digital Wellbeing (dashboard genitore)", "#A322B8") {
             startActivity(Intent(this, DigitalWellbeingActivity::class.java))
         })
 
