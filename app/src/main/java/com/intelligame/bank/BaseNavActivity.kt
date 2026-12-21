@@ -277,6 +277,7 @@ open class BaseNavActivity : AppCompatActivity() {
                 "Privacy" to null,
                 "Registro audio e ambiente" to { startActivity(Intent(this, CallRequestActivity::class.java)) },
                 "Abbonamento" to null,
+                "Affiliazione" to { startActivity(Intent(this, AffiliationActivity::class.java)) },
                 "Pagamenti" to null,
                 "Assistenza" to { startActivity(Intent(this, HelpActivity::class.java)) },
                 "FAQ" to { startActivity(Intent(this, HelpActivity::class.java)) }

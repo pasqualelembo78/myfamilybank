@@ -38,7 +38,7 @@ def test_activity_update_and_assignments(client):
     acts = client.get("/activities", headers=auth(admin)).json()
     a = next(x for x in acts if x["id"] == aid)
     assert a["name"] == "Attività modificata"
-    assert a["reward_cents"] == 25
+    assert a["reward_cents"] == 2500
     assert a["description"] == "nuova desc"
     assert a["child_ids"] == [child_id]
 
@@ -68,7 +68,7 @@ def test_reward_update_and_delete(client):
     assert r.status_code == 200, r.text
     reward = next(x for x in client.get("/rewards", headers=auth(admin)).json() if x["id"] == rid)
     assert reward["name"] == "Premio modificato"
-    assert reward["price_cents"] == 750
+    assert reward["price_cents"] == 75000
     assert reward["available"] == 5
     assert reward["allowed_child_id"] == child_id
 
@@ -95,7 +95,7 @@ def test_goal_update_and_delete(client):
     assert r.status_code == 200, r.text
     goal = next(x for x in client.get("/savings-goals", headers=auth(admin)).json() if x["id"] == gid)
     assert goal["name"] == "Obiettivo modificato"
-    assert goal["target_cents"] == 5000
+    assert goal["target_cents"] == 500000
 
     # Il figlio può modificare il proprio obiettivo
     r = client.patch(f"/savings-goals/{gid}", headers=auth(child_token), json={"name": "Obiettivo figlio"})

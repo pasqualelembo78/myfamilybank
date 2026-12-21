@@ -128,8 +128,10 @@ class LoginActivity : AppCompatActivity() {
         val child = field("Nome primo figlio (facoltativo)")
         val childUser = field("Username figlio (facoltativo)")
         val childPin = field("PIN figlio (facoltativo)").apply { inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD }
+        val code = field("Codice invito (facoltativo)")
         listOf(lbl("Famiglia"), fam, lbl("Amministratore"), admin, lbl("Email"), email, lbl("Password"), pass,
-            lbl("Primo figlio"), child, lbl("Username figlio"), childUser, lbl("PIN figlio"), childPin).forEach { box.addView(it) }
+            lbl("Primo figlio"), child, lbl("Username figlio"), childUser, lbl("PIN figlio"), childPin,
+            lbl("Codice invito"), code).forEach { box.addView(it) }
         val st = TextView(this).apply { textSize=12f; setTextColor(Color.parseColor("#FF8A80")) }
         box.addView(actionButton("Crea famiglia") {
             val payload = JSONObject()
@@ -143,6 +145,8 @@ class LoginActivity : AppCompatActivity() {
                 payload.put("child_username", childUser.text.toString().trim().ifBlank { cn.lowercase().replace(" ", ".") })
                 payload.put("child_pin", childPin.text.toString().ifBlank { "1234" })
             }
+            val inv = code.text.toString().trim()
+            if (inv.isNotBlank()) payload.put("invite_code", inv)
             if (payload.optString("family_name").isBlank() || payload.optString("admin_name").isBlank()
                 || payload.optString("email").isBlank() || payload.optString("password").length < 6) {
                 st.text = "Compila famiglia, nome, email e password (min 6)."; return@actionButton

@@ -84,6 +84,12 @@ app = FastAPI(title="MyFamilyBank API", version="2.0")
 
 # ───────────────────────── Modelli ─────────────────────────
 
+AFFILIATION_INVIETTA_PERSONA_CENTS = 20 * 100  # 20 MVC per la persona che invita
+AFFILIATION_INVIETTA_UTENTE_CENTS = 10 * 100    # 10 MVC per l'utente invitato
+AFFILIATION_BONUS_PERSONA = "Bonus affiliazione"
+AFFILIATION_BONUS_UTENTE = "Bonus benvenuto"
+
+
 class Family(Base):
     __tablename__ = "families"
     id = Column(Integer, primary_key=True)
@@ -104,6 +110,8 @@ class User(Base):
     pin_hash = Column(Text, nullable=True)
     active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    affiliate_code = Column(String(64), unique=True, nullable=True)
+    referrer_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
 
 class Child(Base):
@@ -531,6 +539,10 @@ def _migrate():
         # Limiti per app con finestra oraria opzionale (start_minute/end_minute).
         "ALTER TABLE app_usage_limits ADD COLUMN IF NOT EXISTS start_minute INTEGER NULL",
         "ALTER TABLE app_usage_limits ADD COLUMN IF NOT EXISTS end_minute INTEGER NULL",
+        # Affiliazione: codice personale e referente permanente per utente.
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS affiliate_code VARCHAR(64)",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS referrer_id INTEGER",
+        "CREATE UNIQUE INDEX IF NOT EXISTS ux_users_affiliate_code ON users (affiliate_code)",
         "CREATE INDEX IF NOT EXISTS ix_chat_msg_family_created ON chat_messages (family_id, created_at)",
         "CREATE INDEX IF NOT EXISTS ix_chat_recipient ON chat_participants (family_id, user_id)",
     ]
@@ -892,6 +904,7 @@ class RegisterIn(BaseModel):
     child_name: str | None = None
     child_username: str | None = None
     child_pin: str | None = None
+    invite_code: str | None = None
 
 
 class LoginIn(BaseModel):
@@ -949,6 +962,7 @@ class ActivityUpdateIn(BaseModel):
     due_date: str | None = None
     verification: str | None = None
     child_ids: list[int] | None = None
+    active: bool | None = None
 
 
 class GoalIn(BaseModel):
@@ -1084,11 +1098,37 @@ def health():
     }
 
 
+def _new_affiliate_code(db: Session) -> str:
+    while True:
+        code = "MFB-" + secrets.token_hex(4).upper()
+        if db.execute(select(User).where(User.affiliate_code == code)).scalar_one_or_none() is None:
+            return code
+
+
+def _user_wallet_id(db: Session, user) -> int | None:
+    if user is None or user.role != "child":
+        return None
+    row = db.execute(select(Wallet.id).where(Wallet.child_id == user.id)).scalar_one_or_none()
+    return row[0] if row else None
+
+
 @app.post("/auth/register")
 def register(payload: RegisterIn, db: Session = Depends(get_db)):
     email = payload.email.strip().lower()
     if db.execute(select(User).where(User.email == email)).scalar_one_or_none():
         raise HTTPException(409, "Email già registrata")
+    invite_code = (payload.invite_code or "").strip() or None
+    inviter = None
+    if invite_code:
+        inviter = db.execute(
+            select(User).where(User.affiliate_code == invite_code)).scalar_one_or_none()
+        if inviter is None:
+            raise HTTPException(400, "Codice affiliato non valido")
+        if db.execute(select(User).where(User.referrer_id == inviter.id)).scalar_one_or_none():
+            raise HTTPException(409, "Codice affiliato già utilizzato")
+        if (payload.email and payload.email.strip().lower() == inviter.email) or \
+           (payload.child_username and (payload.child_username or "").strip().lower() == (inviter.username or "").lower()):
+            raise HTTPException(400, "Auto-affiliazione non consentita")
     family = Family(name=payload.family_name.strip())
     db.add(family)
     db.flush()
@@ -1097,10 +1137,13 @@ def register(payload: RegisterIn, db: Session = Depends(get_db)):
         email=email, password_hash=hash_secret(payload.password),
         pin_hash=hash_secret(payload.pin) if payload.pin else None,
     )
+    admin.affiliate_code = _new_affiliate_code(db)
     db.add(admin)
     db.flush()
 
     child_id = None
+    child = None
+    invitee_user = None
     if payload.child_name:
         username = (payload.child_username or payload.child_name.strip().lower().replace(" ", ".")).strip().lower()
         if db.execute(select(User).where(func.lower(User.username) == username)).scalar_one_or_none():
@@ -1110,6 +1153,7 @@ def register(payload: RegisterIn, db: Session = Depends(get_db)):
             username=username,
             pin_hash=hash_secret(payload.child_pin or "1234"),
         )
+        cu.affiliate_code = _new_affiliate_code(db)
         db.add(cu)
         db.flush()
         child = Child(family_id=family.id, user_id=cu.id, name=cu.name)
@@ -1117,12 +1161,45 @@ def register(payload: RegisterIn, db: Session = Depends(get_db)):
         db.flush()
         db.add(Wallet(family_id=family.id, child_id=child.id))
         child_id = child.id
+        invitee_user = cu
+
+    # Associazione permanente al referente (se il codice affiliato è stato usato).
+    invitee = invitee_user if invitee_user is not None else admin
+    if inviter is not None and invitee is not None and invitee.id != inviter.id:
+        invitee.referrer_id = inviter.id
 
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "Dati già presenti")
+
+    # Accredito automatico: 20 MVC al referente, 10 MVC all'invitato.
+    # Le due operazioni sono atomiche (una transazione).
+    if inviter is not None and invitee is not None:
+        try:
+            inv_auth = Auth(user_id=inviter.id, family_id=family.id, role=inviter.role, name=inviter.name)
+            te_auth = Auth(user_id=invitee.id, family_id=family.id, role=invitee.role, name=invitee.name)
+            inv_w = None
+            te_w = None
+            inv_w = _affiliation_wallet_id(db, inviter)
+            te_w = _affiliation_wallet_id(db, invitee)
+            if inv_w is not None and te_w is not None:
+                inv_wallet = db.get(Wallet, inv_w)
+                te_wallet = db.get(Wallet, te_w)
+                add_ledger(db, inv_auth, inv_wallet, inviter.id,
+                           AFFILIATION_INVIETTA_PERSONA_CENTS, "credit",
+                           AFFILIATION_BONUS_PERSONA,
+                           idem=f"affiliation:inviter:{inviter.id}")
+                add_ledger(db, te_auth, te_wallet, invitee.id,
+                           AFFILIATION_INVIETTA_UTENTE_CENTS, "credit",
+                           AFFILIATION_BONUS_UTENTE,
+                           idem=f"affiliation:invitee:{invitee.id}")
+                db.commit()
+        except Exception:
+            db.rollback()
+            raise
+
     return {
         "token": token_for(admin),
         "family": {"id": family.id, "name": family.name},
@@ -1366,7 +1443,7 @@ def set_activity_limit(payload: ActivityLimitIn, db: Session = Depends(get_db), 
     if value < 0 or value > 100000:
         raise HTTPException(400, "Limite non valido (0 = nessun limite, max 100000 MVC)")
     s = _family_settings(fam)
-    s["daily_earning_limit_cents"] = value
+    s["daily_earning_limit_cents"] = value * 100
     _save_family_settings(fam, s)
     audit(db, auth, "admin.activity_limit.update", "Limite giornaliero", {"daily_limit_mvc": value})
     db.commit()
@@ -1596,7 +1673,8 @@ def activities(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)
                 continue
         result.append({
             "id": a.id, "name": a.name, "description": a.description,
-            "reward_cents": a.reward_cents, "reward_eur": fmt_mvc(a.reward_cents),
+            "reward_cents": a.reward_cents, "reward_mvc": a.reward_cents // 100,
+            "reward_eur": fmt_mvc(a.reward_cents),
             "frequency": a.frequency, "due_date": a.due_date,
             "verification": a.verification, "child_ids": assigned,
         })
@@ -1605,7 +1683,11 @@ def activities(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)
 
 @app.post("/admin/activities", status_code=201)
 def create_activity(payload: ActivityIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
-    reward = payload.reward_mvc if payload.reward_mvc is not None else cents(payload.reward_eur or 0)
+    if not (payload.name or "").strip():
+        raise HTTPException(400, "Nome non valido")
+    if payload.frequency not in ACTIVITY_FREQUENCIES:
+        raise HTTPException(400, "Frequenza non valida (giornaliera, settimanale, una tantum)")
+    reward = (payload.reward_mvc * 100) if payload.reward_mvc is not None else cents(payload.reward_eur or 0)
     if not reward or reward <= 0:
         raise HTTPException(400, "Compenso non valido")
     ver = payload.verification if payload.verification in ("nessuna","foto_facoltativa","foto_obbligatoria","videochiamata","manuale") else "foto_facoltativa"
@@ -1640,7 +1722,11 @@ def update_activity(activity_id: int, payload: ActivityUpdateIn, db: Session = D
     if payload.description is not None:
         a.description = payload.description
     if payload.frequency is not None:
+        if payload.frequency not in ACTIVITY_FREQUENCIES:
+            raise HTTPException(400, "Frequenza non valida (giornaliera, settimanale, una tantum)")
         a.frequency = payload.frequency
+    if payload.active is not None:
+        a.active = bool(payload.active)
     if payload.due_date is not None:
         a.due_date = payload.due_date or None
     if payload.verification is not None:
@@ -1649,7 +1735,7 @@ def update_activity(activity_id: int, payload: ActivityUpdateIn, db: Session = D
         a.verification = payload.verification
 
     if payload.reward_mvc is not None or payload.reward_eur is not None:
-        reward = payload.reward_mvc if payload.reward_mvc is not None else cents(payload.reward_eur or 0)
+        reward = (payload.reward_mvc * 100) if payload.reward_mvc is not None else cents(payload.reward_eur or 0)
         if not reward or reward <= 0:
             raise HTTPException(400, "Compenso non valido")
         a.reward_cents = reward
@@ -1678,13 +1764,15 @@ def delete_activity(activity_id: int, db: Session = Depends(get_db), auth: Auth 
     if a is None:
         raise HTTPException(404, "Attività non trovata")
     name = a.name
-    # Soft-delete: mantiene lo storico delle submission collegate.
+    # Soft-delete: mantiene lo storico delle submission e le assegnazioni
+    # (una PATCH con active=true riattiva l'attività mantenendo gli assegnamenti).
     a.active = False
-    db.execute(delete(ActivityAssignment).where(ActivityAssignment.activity_id == a.id))
     audit(db, auth, "admin.activity.delete", name)
     db.commit()
     return {"ok": True}
 
+
+ACTIVITY_FREQUENCIES = ("giornaliera", "settimanale", "una tantum")
 
 DAILY_ACTIVITY_TEMPLATES = [
     ("Rifare il letto", "Rifare il letto ogni mattina", 10),
@@ -1786,16 +1874,27 @@ async def create_submission(
     ).scalar_one_or_none()
     if assigned is None:
         raise HTTPException(403, "Attività non assegnata a te")
-    day = datetime.now().strftime("%Y-%m-%d")
-    exists = db.execute(
-        select(Submission).where(
-            Submission.family_id == auth.family_id, Submission.activity_id == a.id,
-            Submission.child_id == child_id, Submission.day_key == day,
-            Submission.status.in_(["pending", "approved", "proof_requested"]),
-        )
-    ).scalar_one_or_none()
+    today = datetime.now()
+    day = today.strftime("%Y-%m-%d")
+    if a.frequency == "settimanale":
+        # Settimanale: una sola invio per settimana (chiave = lunedì della settimana).
+        dedupe_key = (today - timedelta(days=today.weekday())).strftime("%Y-%m-%d")
+    elif a.frequency == "una tantum":
+        # Una tantum: nessun duplicato (una sola invio per attività/figlio).
+        dedupe_key = None
+    else:
+        dedupe_key = day
+    exists = None
+    if dedupe_key is not None:
+        exists = db.execute(
+            select(Submission).where(
+                Submission.family_id == auth.family_id, Submission.activity_id == a.id,
+                Submission.child_id == child_id, Submission.day_key == dedupe_key,
+                Submission.status.in_(["pending", "approved", "proof_requested"]),
+            )
+        ).scalar_one_or_none()
     if exists:
-        raise HTTPException(409, "Richiesta già inviata per oggi")
+        raise HTTPException(409, "Richiesta già inviata")
 
     upload = proof or photo
     saved = _save_upload(upload)
@@ -1814,7 +1913,8 @@ async def create_submission(
         status = "pending"
     sub = Submission(
         family_id=auth.family_id, activity_id=a.id, child_id=child_id,
-        day_key=day, note=note[:1000], photo_path=saved if ptype=="photo" else None,
+        day_key=dedupe_key if dedupe_key is not None else day,
+        note=note[:1000], photo_path=saved if ptype=="photo" else None,
         proof_type=ptype, proof_path=saved, status=status,
     )
     db.add(sub)
@@ -1935,15 +2035,20 @@ def rewards(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
     rows = db.execute(stmt.order_by(Reward.id)).scalars().all()
     return [{
         "id": r.id, "name": r.name, "description": r.description,
-        "price_cents": r.price_cents, "price_eur": fmt_mvc(r.price_cents),
+        "price_cents": r.price_cents, "price_mvc": r.price_cents // 100,
+        "price_eur": fmt_mvc(r.price_cents),
         "available": r.available, "allowed_child_id": r.allowed_child_id,
     } for r in rows]
 
 
 @app.post("/rewards", status_code=201)
 def create_reward(payload: RewardIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
-    price = payload.price_mvc if payload.price_mvc is not None else cents(payload.price_eur or 0)
-    if price <= 0:
+    if not (payload.name or "").strip():
+        raise HTTPException(400, "Nome non valido")
+    if payload.available is None or int(payload.available) < 0:
+        raise HTTPException(400, "Disponibilità non valida")
+    price = (payload.price_mvc * 100) if payload.price_mvc is not None else cents(payload.price_eur or 0)
+    if price is None or price <= 0:
         raise HTTPException(400, "Prezzo non valido")
     if payload.allowed_child_id is not None:
         child_in_family(db, auth.family_id, payload.allowed_child_id)
@@ -1977,7 +2082,7 @@ def update_reward(reward_id: int, payload: RewardUpdateIn, db: Session = Depends
             raise HTTPException(400, "Disponibilità non valida")
         r.available = payload.available
     if payload.price_mvc is not None or payload.price_eur is not None:
-        price = payload.price_mvc if payload.price_mvc is not None else cents(payload.price_eur or 0)
+        price = (payload.price_mvc * 100) if payload.price_mvc is not None else cents(payload.price_eur or 0)
         if not price or price <= 0:
             raise HTTPException(400, "Prezzo non valido")
         r.price_cents = price
@@ -2021,6 +2126,8 @@ def create_redemption(reward_id: int = Form(...), db: Session = Depends(get_db),
     child_id = child_ids[0]
     if r.allowed_child_id is not None and r.allowed_child_id != child_id:
         raise HTTPException(403, "Premio non disponibile per te")
+    if int(r.available) <= 0:
+        raise HTTPException(409, "Scorte esaurite")
     pending = db.execute(
         select(Redemption).where(Redemption.reward_id == r.id, Redemption.child_id == child_id, Redemption.status == "pending")
     ).scalar_one_or_none()
@@ -2062,6 +2169,8 @@ def review_redemption(redemption_id: int, approve: bool, db: Session, auth: Auth
     if approve:
         if reward is None:
             raise HTTPException(404, "Premio non trovato")
+        if int(reward.available) <= 0:
+            raise HTTPException(409, "Scorte esaurite")
         w = wallet_for(db, auth.family_id, child.id, lock=True)
         if balance_of(db, w.id) < reward.price_cents:
             raise HTTPException(400, "Saldo insufficiente")
@@ -2071,6 +2180,7 @@ def review_redemption(redemption_id: int, approve: bool, db: Session, auth: Auth
             idem=f"redemption:{red.id}",
         )
         tx_id = tx.id
+        reward.available = int(reward.available) - 1
     red.status = "approved" if approve else "rejected"
     red.reviewed_at = datetime.utcnow()
     red.reviewed_by = auth.user_id
@@ -3884,7 +3994,8 @@ def savings_goals(db: Session = Depends(get_db), auth: Auth = Depends(current_au
         pct = min(100, int(bal * 100 / g.target_cents)) if g.target_cents else 0
         out.append({
             "id": g.id, "child_id": g.child_id, "name": g.name,
-            "target_cents": g.target_cents, "target_eur": fmt_mvc(g.target_cents),
+            "target_cents": g.target_cents, "target_mvc": g.target_cents // 100,
+            "target_eur": fmt_mvc(g.target_cents),
             "current_cents": bal, "current_eur": fmt_mvc(bal), "percent": pct,
         })
     return out
@@ -3893,8 +4004,10 @@ def savings_goals(db: Session = Depends(get_db), auth: Auth = Depends(current_au
 @app.post("/savings-goals", status_code=201)
 def create_goal(payload: GoalIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
     child = require_own_child(db, auth, payload.child_id)
-    target = payload.target_mvc if payload.target_mvc is not None else cents(payload.target_eur or 0)
-    if target <= 0:
+    if not (payload.name or "").strip():
+        raise HTTPException(400, "Nome non valido")
+    target = (payload.target_mvc * 100) if payload.target_mvc is not None else cents(payload.target_eur or 0)
+    if target is None or target <= 0:
         raise HTTPException(400, "Obiettivo non valido")
     g = SavingsGoal(family_id=auth.family_id, child_id=child.id, name=payload.name.strip(), target_cents=target)
     db.add(g)
@@ -3921,7 +4034,7 @@ def update_goal(goal_id: int, payload: GoalUpdateIn, db: Session = Depends(get_d
             raise HTTPException(400, "Nome non valido")
         g.name = name
     if payload.target_mvc is not None or payload.target_eur is not None:
-        target = payload.target_mvc if payload.target_mvc is not None else cents(payload.target_eur or 0)
+        target = (payload.target_mvc * 100) if payload.target_mvc is not None else cents(payload.target_eur or 0)
         if not target or target <= 0:
             raise HTTPException(400, "Obiettivo non valido")
         g.target_cents = target
@@ -4433,6 +4546,94 @@ def _wb_app_limit_dict(r: AppUsageLimit) -> dict:
             "limit_minutes": int(r.limit_minutes or 0),
             "start_minute": int(r.start_minute) if r.start_minute is not None else None,
             "end_minute": int(r.end_minute) if r.end_minute is not None else None}
+
+
+AFFILIATION_BONUS_REASONS = (AFFILIATION_BONUS_PERSONA, AFFILIATION_BONUS_UTENTE)
+
+
+def _user_child_id(db: Session, user) -> int | None:
+    if user is None or user.role != "child":
+        return None
+    row = db.execute(select(Child.id).where(Child.user_id == user.id)).scalar_one_or_none()
+    return row if row is not None else None
+
+
+def _affiliation_wallet_id(db: Session, user) -> int | None:
+    cid = _user_child_id(db, user)
+    if cid is None:
+        return None
+    row = db.execute(select(Wallet.id).where(Wallet.child_id == cid)).scalar_one_or_none()
+    return row if row is not None else None
+
+
+def _affiliation_ledger_rows(db: Session, wallet_id: int) -> list[LedgerEntry]:
+    return db.execute(
+        select(LedgerEntry).where(
+            LedgerEntry.wallet_id == wallet_id,
+            LedgerEntry.reason.in_(AFFILIATION_BONUS_REASONS),
+        ).order_by(LedgerEntry.id.asc())
+    ).scalars().all()
+
+
+@app.get("/affiliation")
+def get_affiliation(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    """Dati dell'area affiliazione per l'utente corrente."""
+    user = db.get(User, auth.user_id)
+    if user is None:
+        raise HTTPException(404, "Utente non trovato")
+    invited = db.execute(
+        select(User).where(User.referrer_id == user.id)).scalars().all()
+    total = 0
+    history = []
+    w_id = _affiliation_wallet_id(db, user)
+    if w_id is not None:
+        for e in _affiliation_ledger_rows(db, w_id):
+            total += int(e.amount_cents)
+            history.append({
+                "id": e.id, "amount_cents": int(e.amount_cents),
+                "reason": e.reason, "date": e.created_at.strftime("%d/%m/%Y %H:%M") if e.created_at else None,
+            })
+    return {
+        "code": user.affiliate_code,
+        "invite_link": f"https://myfamilybank.app/invite?code={user.affiliate_code}" if user.affiliate_code else None,
+        "total_invited": len(invited),
+        "total_completed": len(invited),
+        "total_mvc_earned": total,
+        "history": history,
+    }
+
+
+@app.get("/affiliation/admin")
+def get_affiliation_admin(db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    """Vista admin: utenti invitati, relazione referente/invitato e dettaglio operazioni."""
+    fam_users = db.execute(
+        select(User).where(User.family_id == auth.family_id)).scalars().all()
+    by_id = {u.id: u for u in fam_users}
+    all_invited = db.execute(
+        select(User).where(User.referrer_id.isnot(None))).scalars().all()
+    invited_users = list(all_invited)
+    total = 0
+    operations = []
+    all_child_users = db.execute(
+        select(User).where(User.role == "child")).scalars().all()
+    for u in all_child_users:
+        w_id = _affiliation_wallet_id(db, u)
+        if w_id is not None:
+            for e in _affiliation_ledger_rows(db, w_id):
+                total += int(e.amount_cents)
+                operations.append({
+                    "id": e.id, "child_id": e.child_id, "amount_cents": int(e.amount_cents),
+                    "reason": e.reason, "date": e.created_at.strftime("%d/%m/%Y %H:%M") if e.created_at else None,
+                })
+    return {
+        "total_distributed_mvc": total,
+        "people": [{
+            "user_id": u.id, "name": u.name, "role": u.role,
+            "referrer_id": u.referrer_id,
+            "referrer_name": by_id[u.referrer_id].name if u.referrer_id in by_id else None,
+        } for u in invited_users],
+        "operations": operations,
+    }
 
 
 # ───────────────────────── Stato figlio (uso, blocchi, programmi) ─────────────────────────

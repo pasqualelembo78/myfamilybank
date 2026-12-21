@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Richiesto solo su Android 10+ per il rilevamento quando l'app non è aperta. -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MyFamilyBank"
+        android:usesCleartextTraffic="${usesCleartext}"
+        android:networkSecurityConfig="@xml/network_security_config">
+
+        <!-- Google AdMob: App ID di produzione. -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-2572171530354182~9302575563" />
+
+        <activity
+            android:name=".SplashActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.MyFamilyBank.Fullscreen">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity android:name=".LoginActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".HomeActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".ChatActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".ChatConversationActivity" android:exported="false" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ChatAdminActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".AccountsActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".MovementsActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".FamilyActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".ActivitiesActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".RewardsActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".AffiliationActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".GoalsActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".ApprovalsActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".SettingsActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".HelpActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".ParentalControlActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".DigitalWellbeingActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".CommercialActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".MvcInfoActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".DeviceStatusActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".CallConsentActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".LocationTrackingActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".LocationSharingActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".LocationHistoryActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".AppLogActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".AdminSafetyActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".AdminBankActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".KidsSafetyActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".KidsProfileActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".ChildProfileActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".CallRequestActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".CallSessionActivity" android:exported="false" android:screenOrientation="portrait" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service
+            android:name=".CallForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="camera|microphone" />
+        <service
+            android:name=".LocationTrackingService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+        <service
+            android:name=".UsageCollectorService"
+            android:exported="false" />
+        <receiver
+            android:name=".LocationBootReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name=".MfbFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+    </application>
+
+</manifest>

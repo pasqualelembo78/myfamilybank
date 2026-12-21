@@ -34,7 +34,7 @@ def test_default_limit_and_admin_update(client):
     r = client.patch("/admin/activity-limit", headers=auth(admin), json={"daily_limit_mvc": 25})
     assert r.status_code == 200, r.text
     assert r.json()["daily_limit_mvc"] == 25
-    assert client.get("/activity-limit", headers=auth(admin)).json()["daily_limit_cents"] == 25
+    assert client.get("/activity-limit", headers=auth(admin)).json()["daily_limit_cents"] == 2500
 
     r = client.patch("/admin/activity-limit", headers=auth(admin), json={"daily_limit_mvc": -1})
     assert r.status_code == 400
@@ -50,21 +50,21 @@ def test_daily_cap_clamps_approval(client):
     s2 = _submit(client, child_token, a2)
 
     first = _approve(client, admin, s1)
-    assert first["credited_cents"] == 10
+    assert first["credited_cents"] == 1000
     assert first["capped"] is False
 
     second = _approve(client, admin, s2)
-    assert second["credited_cents"] == 15
+    assert second["credited_cents"] == 1500
     assert second["capped"] is True
-    assert second["daily_limit_cents"] == 25
+    assert second["daily_limit_cents"] == 2500
 
     wallet = client.get("/wallets", headers=auth(admin)).json()[0]
-    assert wallet["balance_cents"] == 25
+    assert wallet["balance_cents"] == 2500
 
     progress = client.get("/activity-limit", headers=auth(child_token)).json()
-    assert progress["earned_today_cents"] == 25
+    assert progress["earned_today_cents"] == 2500
     assert progress["remaining_cents"] == 0
-    assert progress["daily_limit_eur"] == "0.25"
+    assert progress["daily_limit_eur"] == "25.00"
 
 
 def test_zero_disables_limit(client):
@@ -73,7 +73,7 @@ def test_zero_disables_limit(client):
 
     sid = _submit(client, child_token, _activity(client, admin, "Attività 100", 100, [child_id]))
     result = _approve(client, admin, sid)
-    assert result["credited_cents"] == 100
+    assert result["credited_cents"] == 10000
     assert result["capped"] is False
     assert client.get("/activity-limit", headers=auth(admin)).json()["enabled"] is False
 
