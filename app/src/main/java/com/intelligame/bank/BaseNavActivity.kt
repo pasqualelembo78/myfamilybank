@@ -275,8 +275,20 @@ open class BaseNavActivity : AppCompatActivity() {
                 val entries = categories.first { it.first == cat }.second
                 androidx.appcompat.app.AlertDialog.Builder(this)
                     .setTitle(cat)
-                    .setItems(entries.map { it.first }.toTypedArray()) { _, j ->
-                        entries[j].second?.invoke()
+                    .setItems(entries.map { (label, action) ->
+                        if (action == null) "$label  ·  In preparazione" else label
+                    }.toTypedArray()) { _, j ->
+                        val action = entries[j].second
+                        if (action != null) {
+                            try {
+                                action.invoke()
+                            } catch (e: Exception) {
+                                AppLog.e("NAV", "Errore apertura voce Altro '${entries[j].first}': ${e.message}", e)
+                                android.widget.Toast.makeText(this, "Non è stato possibile aprire questa sezione.", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        } else {
+                            android.widget.Toast.makeText(this, "La funzione '${entries[j].first}' non è ancora disponibile.", android.widget.Toast.LENGTH_SHORT).show()
+                        }
                     }.setNegativeButton("Annulla", null).show()
             }.show()
     }
