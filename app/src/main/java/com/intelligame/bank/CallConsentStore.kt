@@ -35,9 +35,9 @@ object CallConsentStore {
         prefs(c).edit().putBoolean(KEY_SETUP_DONE, false).apply()
     }
 
-    fun audio(c: Context): Boolean = prefs(c).getBoolean(KEY_AUDIO, true)
-    fun ambient(c: Context): Boolean = prefs(c).getBoolean(KEY_AMBIENT, true)
-    fun video(c: Context): Boolean = prefs(c).getBoolean(KEY_VIDEO, true)
+    fun audio(c: Context): Boolean = prefs(c).getBoolean(KEY_AUDIO, false)
+    fun ambient(c: Context): Boolean = prefs(c).getBoolean(KEY_AMBIENT, false)
+    fun video(c: Context): Boolean = prefs(c).getBoolean(KEY_VIDEO, false)
 
     fun androidPermissionsGranted(c: Context, needCamera: Boolean = true): Boolean {
         if (ContextCompat.checkSelfPermission(c, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
