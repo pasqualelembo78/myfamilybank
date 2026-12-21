@@ -322,8 +322,8 @@ class HomeActivity : BaseNavActivity() {
         gravity = Gravity.CENTER
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#26304B"))
-            setStroke(dp(1), Color.argb(100, Color.red(color), Color.green(color), Color.blue(color)))
+            setColor(Color.WHITE)
+            setStroke(dp(1), Color.argb(110, Color.red(color), Color.green(color), Color.blue(color)))
         }
         layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
         isClickable = true
