@@ -53,7 +53,7 @@ class SettingsActivity : BaseNavActivity() {
         body.addView(UiKit.section(this, "Server"))
         val url = EditText(this).apply {
             setText(SessionManager.baseUrl(this@SettingsActivity))
-            setTextColor(Color.WHITE); setHintTextColor(Color.parseColor(UiKit.TEXT_DIM))
+            setTextColor(Color.parseColor("#303047")); setHintTextColor(Color.parseColor(UiKit.TEXT_DIM))
             hint = "https://..."
         }
         val urlCard = UiKit.card(this, url)
@@ -115,14 +115,14 @@ class SettingsActivity : BaseNavActivity() {
             gravity = android.view.Gravity.CENTER_VERTICAL
             addView(TextView(this@SettingsActivity).apply {
                 text = "Usa annunci di test Google"
-                textSize = 13f; setTextColor(Color.WHITE)
+                textSize = 13f; setTextColor(Color.parseColor("#303047"))
                 layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
             })
             addView(testAdsSwitch)
         }
         body.addView(UiKit.card(this, testAdsRow, TextView(this).apply {
             text = "Attiva per verificare che il banner compaia con le unità di test di Google. Riavvia l'app. Disattiva prima della pubblicazione."
-            textSize = 11f; setTextColor(Color.parseColor("#FFCC80"))
+            textSize = 11f; setTextColor(Color.parseColor("#9A6B18"))
             setPadding(0, UiKit.dp(this@SettingsActivity, 6), 0, 0)
         }))
         testAdsSwitch.setOnCheckedChangeListener { _, checked ->
@@ -158,7 +158,7 @@ class SettingsActivity : BaseNavActivity() {
                     notifBox.addView(UiKit.row(this, icon + n.optString("title"), n.optString("date","")))
                     notifBox.addView(TextView(this).apply { text = n.optString("body"); setTextColor(Color.parseColor(UiKit.TEXT_DIM)); textSize=12f; setPadding(0,0,0,UiKit.dp(this@SettingsActivity,8)) })
                     val exp = n.optString("expires_at", "")
-                    if (exp.isNotBlank()) notifBox.addView(TextView(this).apply { text = "Scade: $exp"; setTextColor(Color.parseColor("#FFCC80")); textSize=10f; setPadding(0,0,0,UiKit.dp(this@SettingsActivity,8)) })
+                    if (exp.isNotBlank()) notifBox.addView(TextView(this).apply { text = "Scade: $exp"; setTextColor(Color.parseColor("#9A6B18")); textSize=10f; setPadding(0,0,0,UiKit.dp(this@SettingsActivity,8)) })
                 }
             }
         }
