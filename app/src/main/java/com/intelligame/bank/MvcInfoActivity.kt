@@ -25,11 +25,11 @@ class MvcInfoActivity : BaseNavActivity() {
         val info = UiKit.card(this)
         info.addView(TextView(this).apply {
             text = "Cos'è MVC?\nMVC (Mevacoin) è la moneta virtuale usata nel gioco/famiglia. I bambini guadagnano MVC completando attività e possono spenderli per premi o obiettivi."
-            textSize = 14f; setTextColor(Color.WHITE)
+            textSize = 14f; setTextColor(Color.parseColor("#303047"))
         })
         info.addView(TextView(this).apply {
             text = "\nValore di riferimento\n1 EUR = 100 MVC\n(1 MVC = 0,01 EUR)"
-            textSize = 14f; setTextColor(Color.parseColor("#FFD700"))
+            textSize = 14f; setTextColor(Color.parseColor("#A87926"))
         })
         info.addView(TextView(this).apply {
             text = "\nEsempio: 80 MVC = 0,80 EUR. Sembra tanto, ma è una piccola ricompensa reale!"
@@ -44,7 +44,7 @@ class MvcInfoActivity : BaseNavActivity() {
             setText("100")
         }
         val result = TextView(this).apply {
-            text = "100 MVC = 1,00 EUR"; textSize = 18f; setTextColor(Color.parseColor("#00E676"))
+            text = "100 MVC = 1,00 EUR"; textSize = 18f; setTextColor(Color.parseColor("#43A653"))
             setPadding(0, dp(8), 0, 0)
         }
         mvcInput.addTextChangedListener(object : TextWatcher {
