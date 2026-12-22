@@ -22,9 +22,14 @@ class AdminPaymentsActivity : BaseNavActivity() {
     private lateinit var amountInput: EditText
     private lateinit var noteInput: EditText
     private lateinit var listBox: LinearLayout
+    private lateinit var transferChildSpinner: Spinner
+    private lateinit var transferAmountInput: EditText
     private val providerIds = mutableListOf<String>()
     private val providerLabels = mutableListOf<String>()
     private var rate = 100
+    private val childIds = mutableListOf<Int>()
+    private val childNames = mutableListOf<String>()
+    private var selectedChildId = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,6 +58,17 @@ class AdminPaymentsActivity : BaseNavActivity() {
             TextView(this).apply { id = 9901; text = "Cambio: 1 EUR = 100 MVC"; textSize = 12f; setTextColor(Color.parseColor(UiKit.TEXT_DIM)) }
         ))
         root.addView(UiKit.button(this, "➕ Crea ricarica", "#43A653") { createTopup() })
+
+        root.addView(UiKit.section(this, "Trasferisci al figlio"))
+        transferChildSpinner = Spinner(this)
+        transferAmountInput = EditText(this).apply { hint = "Importo in MVC (es. 60)" }
+        root.addView(UiKit.card(this,
+            TextView(this).apply { text = "Figlio"; textSize = 12f; setTextColor(Color.parseColor(UiKit.TEXT_DIM)) },
+            transferChildSpinner,
+            transferAmountInput,
+            TextView(this).apply { text = "Il saldo genitore è già in fondi reali: il trasferimento sposta MVC nel wallet del figlio, che potrà spenderli." ; textSize = 11f; setTextColor(Color.parseColor(UiKit.TEXT_DIM)) }
+        ))
+        root.addView(UiKit.button(this, "➡️ Trasferisci al figlio", "#3F51B5") { transferToChild() })
 
         root.addView(UiKit.section(this, "Storico ricariche"))
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -91,7 +107,40 @@ class AdminPaymentsActivity : BaseNavActivity() {
             providerSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, providerLabels).also {
                 it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
             }
-            loadWallet(); loadTopups()
+            loadWallet(); loadTopups(); loadTransferChildren()
+        }
+    }
+
+    private fun loadTransferChildren() {
+        doAsync({ ApiClient.get(this, "/family/members") }) { r ->
+            if (!r.ok) return@doAsync
+            childIds.clear(); childNames.clear()
+            childIds.add(0); childNames.add("Figlio corrente del genitore (facoltativo)")
+            val a = r.arr()
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                childIds.add(o.optInt("id"))
+                childNames.add(o.optString("name", "Figlio"))
+            }
+            transferChildSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, childNames).also {
+                it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+        }
+    }
+
+    private fun transferToChild() {
+        val idx = transferChildSpinner.selectedItemPosition
+        val cid = childIds.getOrNull(idx) ?: 0
+        if (cid <= 0) { toast("Seleziona un figlio"); return }
+        val amount = transferAmountInput.text.toString().toIntOrNull()
+        if (amount == null || amount <= 0) { toast("Inserisci un importo in MVC"); return }
+        val p = JSONObject().put("child_id", cid).put("amount_mvc_cents", amount)
+        doAsync({ ApiClient.postJson(this, "/admin/payments/transfer", p) }) { r ->
+            if (!r.ok) { toast(r.message()); return@doAsync }
+            val already = r.json().optBoolean("already", false)
+            toast(if (already) "Trasferimento già applicato" else "Trasferimento completato: il figlio ha ${r.json().optString("amount_mvc_cents", "0")} MVC nel wallet")
+            transferAmountInput.setText("")
+            loadWallet(); loadTopups(); loadTransferChildren()
         }
     }
 

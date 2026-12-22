@@ -1201,6 +1201,12 @@ class PaymentConfirmIn(BaseModel):
     note: str = ""
 
 
+class PaymentTransferIn(BaseModel):
+    child_id: int
+    amount_mvc_cents: int
+    idempotency_key: str | None = None
+
+
 # ───────────────────────── Endpoint base ─────────────────────────
 
 @app.get("/api/health")
@@ -1730,6 +1736,81 @@ def _confirm_topup(db: Session, topup: PaymentTopup, actor_id: int | None, provi
 @app.get("/payments/config")
 def payments_config(auth: Auth = Depends(current_auth)):
     return _payment_config()
+
+
+@app.get("/admin/payments/transfers")
+def list_transfers(child_id: int | None = None, limit: int = 50, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    stmt = select(LedgerEntry).where(
+        LedgerEntry.family_id == auth.family_id,
+        LedgerEntry.kind == "transfer",
+    )
+    if child_id is not None:
+        stmt = stmt.where(LedgerEntry.child_id == child_id)
+    rows = db.execute(stmt.order_by(LedgerEntry.created_at.desc(), LedgerEntry.id.desc())
+                      .limit(min(max(limit, 1), 200))).scalars().all()
+    out = []
+    for t in rows:
+        child = db.get(Child, t.child_id)
+        out.append({
+            "id": t.id, "child_id": t.child_id,
+            "child_name": child.name if child else "",
+            "amount_cents": t.amount_cents, "amount_mvc": fmt_mvc(t.amount_cents),
+            "reason": t.reason,
+            "date": t.created_at.strftime("%d/%m/%Y %H:%M"),
+            "transaction_id": t.id,
+        })
+    return out
+
+
+@app.post("/admin/payments/transfer", status_code=201)
+def transfer_to_child(payload: PaymentTransferIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    """Trasferisce MVC dal saldo genitore (fondi reali) al wallet del figlio.
+
+    Il figlio riceve i MVC nel suo wallet e può spenderli (premio, obiettivo,
+    sconti) ma non può prelevare denaro reale.
+    """
+    child = child_in_family(db, auth.family_id, payload.child_id)
+    amount = int(payload.amount_mvc_cents)
+    if amount <= 0:
+        raise HTTPException(400, "Importo deve essere positivo")
+    idem = f"transfer:{payload.idempotency_key}" if payload.idempotency_key else None
+    if idem:
+        existing = db.execute(select(LedgerEntry).where(LedgerEntry.idempotency_key == idem)).scalar_one_or_none()
+        if existing is not None:
+            return {"ok": True, "already": True,
+                    "child_id": child.id, "amount_mvc_cents": existing.amount_cents,
+                    "transaction_id": existing.id, "reason": "Trasferimento dal genitore"}
+
+    fam = db.get(Family, auth.family_id)
+    if fam is None:
+        raise HTTPException(404, "Famiglia non trovata")
+    s = _family_settings(fam)
+    bal = int(s.get("admin_mvc_cents", 0))
+    if bal < amount:
+        raise HTTPException(400, f"Saldo genitore insufficiente: servono {amount} MVC, disponibili {bal} MVC")
+
+    s["admin_mvc_cents"] = bal - amount
+    _save_family_settings(fam, s)
+    w = wallet_for(db, auth.family_id, child.id)
+    entry = add_ledger(db, auth, w, child.id, amount, "transfer",
+                       f"Trasferimento dal genitore a {child.name}", idem=idem)
+    audit(db, auth, "payment.transfer", child.name,
+          {"child_id": child.id, "amount_mvc_cents": amount, "from_parent": True})
+    if child.user_id:
+        notify(db, child.user_id, "Trasferimento ricevuto",
+               f"{fmt_mvc(amount)} MVC sono arrivati nel tuo portafoglio.",
+               auth.family_id, kind="payment",
+               data_extra={"child_id": child.id, "kind": "transfer",
+                           "transaction_id": entry.id, "amount_mvc_cents": amount})
+    db.commit()
+    return {
+        "ok": True,
+        "already": False,
+        "child_id": child.id,
+        "amount_mvc_cents": amount,
+        "new_parent_balance_cents": int(s["admin_mvc_cents"]),
+        "transaction_id": entry.id,
+    }
 
 
 @app.get("/admin/payments/wallet")

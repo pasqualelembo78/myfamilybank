@@ -95,3 +95,11 @@ il saldo, il cambio, il metodo, l'importo e lo storico delle ricariche.
 Fasi successive (out of scope per ora): trasferimento genitore→figlio con fondi reali,
 spesa in circuito convenzionato, e cash-out tramite partner autorizzato
 (PS2/AML). Vedi docs/SAFETY_CHECKIN_SOS.md e docs/PRIVACY_POLICY.md.
+
+- `GET /admin/payments/transfers?child_id=` e `POST /admin/payments/transfer`
+  (admin-only): trasferimento dal saldo genitore (fondi reali) al wallet di un
+  figlio, con idempotenza (`idempotency_key`), audit e notifica al figlio
+  (`kind=transfer`). Il saldo genitore (`admin_mvc_cents`) viene ridotto e il
+  figlio riceve gli MVC nel suo wallet: può spenderli (premio, obiettivo),
+  non può prelevare denaro reale. UI: sezione "Trasferisci al figlio" in
+  `AdminPaymentsActivity`.

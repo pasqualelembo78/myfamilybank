@@ -85,3 +85,62 @@ def test_payment_provider_not_configured_and_cancel(client):
     assert canceled.json()["status"] == "canceled"
     # non confermabile
     assert client.post(f"/admin/payments/topups/{tid}/confirm", headers=auth(admin), json={}).status_code == 409
+
+
+def test_parent_to_child_transfer_flow(client):
+    admin, child, child_id = register_family(client, "transfer@test.local")
+
+    # Credito iniziale del genitore (default 100 MVC) dal saldo famiglia.
+    r = client.get("/admin/payments/wallet", headers=auth(admin))
+    assert r.status_code == 200
+    assert r.json()["balance_mvc_cents"] == 100
+
+    # Trasferimento di 60 MVC al figlio (con idempotency_key)
+    r = client.post("/admin/payments/transfer", headers=auth(admin), json={
+        "child_id": child_id, "amount_mvc_cents": 60, "idempotency_key": "idem-1",
+    })
+    assert r.status_code == 201, r.text
+    out = r.json()
+    assert out["ok"] is True and out["already"] is False
+    assert out["amount_mvc_cents"] == 60
+    assert out["new_parent_balance_cents"] == 40
+
+    # Idempotenza: stessa richiesta con la stessa idempotency_key
+    r3 = client.post("/admin/payments/transfer", headers=auth(admin), json={
+        "child_id": child_id, "amount_mvc_cents": 60,
+        "idempotency_key": "idem-1",
+    })
+    assert r3.status_code == 201, r3.text
+    assert r3.json()["already"] is True
+
+    # Il figlio ha ricevuto i MVC nel wallet
+    w = client.get("/wallets", headers=auth(child)).json()
+    assert w[0]["balance_cents"] == 60
+
+    # Saldo genitore ridotto
+    w2 = client.get("/admin/payments/wallet", headers=auth(admin)).json()
+    assert w2["balance_mvc_cents"] == 40
+
+    # Storico transfer per il figlio e per famiglia
+    tr = client.get("/admin/payments/transfers?child_id=" + str(child_id), headers=auth(admin)).json()
+    assert len(tr) == 1 and tr[0]["amount_cents"] == 60
+    tr_all = client.get("/admin/payments/transfers", headers=auth(admin)).json()
+    assert len(tr_all) == 1
+
+    # Importo troppo grande -> 400
+    assert client.post("/admin/payments/transfer", headers=auth(admin), json={
+        "child_id": child_id, "amount_mvc_cents": 1000,
+    }).status_code == 400
+    # Importo non positivo -> 400
+    assert client.post("/admin/payments/transfer", headers=auth(admin), json={
+        "child_id": child_id, "amount_mvc_cents": 0,
+    }).status_code == 400
+    # Figlio non in famiglia -> 404/403
+    other_admin, other_child, other_child_id = register_family(client, "transfer-other@test.local")
+    assert client.post("/admin/payments/transfer", headers=auth(admin), json={
+        "child_id": other_child_id, "amount_mvc_cents": 10,
+    }).status_code in (403, 404)
+    # Solo admin
+    assert client.post("/admin/payments/transfer", headers=auth(child), json={
+        "child_id": child_id, "amount_mvc_cents": 10,
+    }).status_code == 403
