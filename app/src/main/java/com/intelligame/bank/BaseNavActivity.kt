@@ -303,7 +303,7 @@ open class BaseNavActivity : AppCompatActivity() {
                 "Registro audio e ambiente" to { open(calls) },
                 "Abbonamento" to { open(CommercialActivity::class.java, "tab" to "premium") },
                 "Affiliazione" to { open(AffiliationActivity::class.java) },
-                "Pagamenti" to null,
+                "Pagamenti" to { open(AdminPaymentsActivity::class.java) },
                 "Assistenza" to { open(HelpActivity::class.java) },
                 "FAQ" to { open(HelpActivity::class.java) }
             )

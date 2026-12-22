@@ -70,3 +70,28 @@ conversione. Nessuna profilazione dei bambini.
 
 `backend/tests/test_commercial.py` (creazione entità, piani con funzionalità,
 verifica abbonamento, eventi pubblicità e statistiche/commissioni).
+
+## 6. Ricariche reali del wallet (fase 1: manual_cash / bank_transfer)
+
+- Endpoint admin: `GET /payments/config`, `POST /admin/payments/topups`,
+  `GET /admin/payments/topups`, `GET /admin/payments/topups/{id}`,
+  `POST /admin/payments/topups/{id}/confirm`, `POST /admin/payments/topups/{id}/cancel`,
+  `GET /admin/payments/wallet`.
+- `POST /admin/payments/topups` accetta `amount_eur`, `provider`
+  (`manual_cash|bank_transfer|paypal|stripe`), `note`, `idempotency_key`.
+  L'importo è validato (minimo/massimo via env `PAYMENT_MIN_EUR_CENTS` /
+  `PAYMENT_MAX_EUR_CENTS`) e convertito in MVC con il cambio `PAYMENT_MVC_PER_EUR`
+  (default 100). Pagamenti automatici (`paypal`, `stripe`) richiedono le
+  relative env (`PAYPAL_*`, `STRIPE_SECRET_KEY`) e creano un `checkout_url`;
+  sono confermati via webhook (`/payments/webhooks/paypal|stripe`).
+- La conferma manuale crea un `PaymentTopup` con `status=confirmed` e accredita
+  `mvc_cents` al wallet genitore (`admin_mvc_cents`), con audit e notifica.
+- Idempotenza tramite `idempotency_key`. I provider non configurati restano
+  disabilitati (400 al tentativo di creazione).
+
+UI: `AdminPaymentsActivity` (Admin, voce "Pagamenti" nel menu ALTRO) mostra
+il saldo, il cambio, il metodo, l'importo e lo storico delle ricariche.
+
+Fasi successive (out of scope per ora): trasferimento genitore→figlio con fondi reali,
+spesa in circuito convenzionato, e cash-out tramite partner autorizzato
+(PS2/AML). Vedi docs/SAFETY_CHECKIN_SOS.md e docs/PRIVACY_POLICY.md.
