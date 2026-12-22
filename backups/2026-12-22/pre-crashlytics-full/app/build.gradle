@@ -1,0 +1,105 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'com.google.firebase.crashlytics'
+}
+
+def keystorePropsFile = rootProject.file('keystore.properties')
+def fcmUserConfig = file('src/user/google-services.json')
+def fcmAdminConfig = file('src/admin/google-services.json')
+if (!fcmUserConfig.exists()) {
+    copy { from 'src/user/google-services.example.json'; into 'src/user'; rename 'google-services.example.json', 'google-services.json' }
+}
+if (!fcmAdminConfig.exists()) {
+    copy { from 'src/admin/google-services.example.json'; into 'src/admin'; rename 'google-services.example.json', 'google-services.json' }
+}
+def fcmEnabled = System.getenv('FCM_ENABLED')?.toBoolean() ?: project.findProperty('fcmEnabled')?.toBoolean() ?: false
+apply plugin: 'com.google.gms.google-services'
+
+android {
+    namespace 'com.intelligame.bank'
+    compileSdk 35
+
+    defaultConfig {
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName "1.0"
+        resConfigs "it", "en"
+        buildConfigField 'boolean', 'FCM_ENABLED', fcmEnabled.toString()
+    }
+
+    flavorDimensions 'edition'
+
+    productFlavors {
+        user {
+            dimension 'edition'
+            applicationId 'com.intelligame.bank'
+            buildConfigField 'boolean', 'IS_ADMIN', 'false'
+        }
+        admin {
+            dimension 'edition'
+            applicationId 'com.intelligame.bank.admin'
+            buildConfigField 'boolean', 'IS_ADMIN', 'true'
+        }
+    }
+
+    signingConfigs {
+        release {
+            if (keystorePropsFile.exists()) {
+                def props = new Properties()
+                keystorePropsFile.withInputStream { props.load(it) }
+                storeFile rootProject.file(props.getProperty('storeFile'))
+                storePassword props.getProperty('storePassword')
+                keyAlias props.getProperty('keyAlias')
+                keyPassword props.getProperty('keyPassword')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            manifestPlaceholders = [usesCleartext: "false"]
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (keystorePropsFile.exists()) {
+                signingConfig signingConfigs.release
+            }
+        }
+        debug {
+            minifyEnabled false
+            shrinkResources false
+            manifestPlaceholders = [usesCleartext: "true"]
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    kotlinOptions {
+        jvmTarget = '1.8'
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.6.1'
+    implementation 'androidx.core:core-ktx:1.12.0'
+    implementation 'androidx.cardview:cardview:1.0.0'
+    implementation 'io.github.webrtc-sdk:android:114.5735.10'
+    implementation 'com.google.firebase:firebase-messaging:24.0.0'
+    implementation 'com.google.firebase:firebase-crashlytics:18.4.1'
+    // GPS: Google Play Services Location (FusedLocationProvider) per rilevamento
+    // a basso consumo in foreground service, senza accessi nascosti.
+    implementation 'com.google.android.gms:play-services-location:21.3.0'
+    // Monetizzazione: Google AdMob (banner, interstitial, rewarded) e Google Play Billing.
+    // Le credenziali di produzione (App ID / unit IDs) vanno configurate manualmente.
+    implementation 'com.google.android.gms:play-services-ads:22.6.0'
+    implementation 'com.android.billingclient:billing:6.2.1'
+}

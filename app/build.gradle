@@ -61,6 +61,7 @@ android {
         release {
             minifyEnabled false
             shrinkResources false
+            firebaseCrashlytics { mappingFileUploadEnabled true }
             manifestPlaceholders = [usesCleartext: "false"]
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (keystorePropsFile.exists()) {
@@ -70,6 +71,7 @@ android {
         debug {
             minifyEnabled false
             shrinkResources false
+            firebaseCrashlytics { mappingFileUploadEnabled false }
             manifestPlaceholders = [usesCleartext: "true"]
         }
     }
@@ -93,8 +95,10 @@ dependencies {
     implementation 'androidx.core:core-ktx:1.12.0'
     implementation 'androidx.cardview:cardview:1.0.0'
     implementation 'io.github.webrtc-sdk:android:114.5735.10'
-    implementation 'com.google.firebase:firebase-messaging:24.0.0'
-    implementation 'com.google.firebase:firebase-crashlytics:18.4.1'
+    // Firebase BoM: allinea tutte le librerie Firebase (Messaging + Crashlytics).
+    implementation platform('com.google.firebase:firebase-bom:34.19.0')
+    implementation 'com.google.firebase:firebase-messaging'
+    implementation 'com.google.firebase:firebase-crashlytics'
     // GPS: Google Play Services Location (FusedLocationProvider) per rilevamento
     // a basso consumo in foreground service, senza accessi nascosti.
     implementation 'com.google.android.gms:play-services-location:21.3.0'

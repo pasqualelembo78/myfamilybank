@@ -86,6 +86,8 @@ object ApiClient {
             }
             read(conn)
         } catch (e: Exception) {
+            // Solo categoria + tipo di eccezione: niente URL, token o dati utente.
+            CrashlyticsHelper.recordNonFatal("api_network_error", e)
             AppLog.e("API", "${method} ${path} fallito: ${e.message}", e)
             ApiResult(false, 0, "Errore di rete: ${e.message}")
         } finally {

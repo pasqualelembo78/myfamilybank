@@ -19,11 +19,14 @@ object AppLog {
 
     fun install(ctx: Context) {
         appCtx = ctx.applicationContext
+        CrashlyticsHelper.install(ctx)
         if (installed) return
         synchronized(lock) {
             if (installed) return
             val prev = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { t, e ->
+                // Crashlytics gestisce il crash fatale; logghiamo solo una categoria safe.
+                CrashlyticsHelper.log("fatal_exception")
                 this.e("CRASH", "Uncaught exception in thread ${t.name}", e)
                 prev?.uncaughtException(t, e)
             }
