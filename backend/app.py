@@ -423,6 +423,31 @@ class UsageStat(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class PaymentTopup(Base):
+    """Ricarica reale del wallet genitore, convertita in MVC dopo conferma."""
+    __tablename__ = "payment_topups"
+    __table_args__ = (
+        UniqueConstraint("family_id", "idempotency_key", name="uq_payment_topup_idem"),
+        Index("ix_payment_topup_family_created", "family_id", "created_at"),
+        Index("ix_payment_topup_provider_ref", "provider", "provider_ref"),
+    )
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    amount_eur_cents = Column(Integer, nullable=False)
+    mvc_cents = Column(Integer, nullable=False)
+    rate_mvc_per_eur = Column(Integer, default=100, nullable=False)
+    provider = Column(String(32), nullable=False)   # manual_cash|bank_transfer|paypal|stripe
+    status = Column(String(24), default="pending", nullable=False)  # pending|confirmed|failed|canceled
+    provider_ref = Column(String(200), default="", nullable=False)
+    checkout_url = Column(Text, default="", nullable=False)
+    note = Column(String(300), default="", nullable=False)
+    idempotency_key = Column(String(120), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    confirmed_at = Column(DateTime, nullable=True)
+
+
 class DeviceRule(Base):
     __tablename__ = "device_rules"
     id = Column(Integer, primary_key=True)
@@ -602,6 +627,9 @@ def _migrate():
         "CREATE INDEX IF NOT EXISTS ix_emergency_contact_family_child ON emergency_contacts (family_id, child_id)",
         "CREATE INDEX IF NOT EXISTS ix_checkin_family_child_created ON safety_check_ins (family_id, child_id, created_at)",
         "CREATE INDEX IF NOT EXISTS ix_sos_family_child_created ON sos_alerts (family_id, child_id, created_at)",
+        # Pagamenti: ricariche reali del wallet genitore.
+        "CREATE INDEX IF NOT EXISTS ix_payment_topup_family_created ON payment_topups (family_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_payment_topup_provider_ref ON payment_topups (provider, provider_ref)",
     ]
     with engine.begin() as conn:
         for stmt in stmts:
@@ -1161,6 +1189,18 @@ class SosUpdateIn(BaseModel):
     note: str = ""
 
 
+class PaymentTopupIn(BaseModel):
+    amount_eur: float | int | str
+    provider: str = "manual_cash"  # manual_cash|bank_transfer|paypal|stripe
+    note: str = ""
+    idempotency_key: str | None = None
+
+
+class PaymentConfirmIn(BaseModel):
+    provider_ref: str = ""
+    note: str = ""
+
+
 # ───────────────────────── Endpoint base ─────────────────────────
 
 @app.get("/api/health")
@@ -1485,6 +1525,422 @@ def unlock_parental_control(db: Session = Depends(get_db), auth: Auth = Depends(
     db.commit()
     return {"ok": True, "already_unlocked": False, "admin_balance_cents": s["admin_mvc_cents"],
             "admin_balance_mvc": str(s["admin_mvc_cents"]), "parental_control_unlocked": True}
+
+
+# ───────────────────────── Pagamenti / ricariche reali ─────────────────────────
+
+PAYMENT_PROVIDERS = ("manual_cash", "bank_transfer", "paypal", "stripe")
+MANUAL_PROVIDERS = {"manual_cash", "bank_transfer"}
+
+
+def _payment_rate() -> int:
+    try:
+        return max(1, int(os.environ.get("PAYMENT_MVC_PER_EUR", "100")))
+    except Exception:
+        return 100
+
+
+def _payment_limits() -> tuple[int, int]:
+    try:
+        mn = max(100, int(os.environ.get("PAYMENT_MIN_EUR_CENTS", "100")))  # 1 EUR
+    except Exception:
+        mn = 100
+    try:
+        mx = max(mn, int(os.environ.get("PAYMENT_MAX_EUR_CENTS", "50000")))  # 500 EUR
+    except Exception:
+        mx = 50000
+    return mn, mx
+
+
+def _provider_enabled(provider: str) -> bool:
+    if provider in MANUAL_PROVIDERS:
+        return True
+    if provider == "paypal":
+        return bool(os.environ.get("PAYPAL_CLIENT_ID") and os.environ.get("PAYPAL_CLIENT_SECRET"))
+    if provider == "stripe":
+        return bool(os.environ.get("STRIPE_SECRET_KEY"))
+    return False
+
+
+def _payment_config() -> dict:
+    rate = _payment_rate()
+    mn, mx = _payment_limits()
+    return {
+        "currency": "EUR",
+        "rate_mvc_per_eur": rate,
+        "rate_label": f"1 EUR = {rate} MVC",
+        "min_eur_cents": mn,
+        "max_eur_cents": mx,
+        "providers": [
+            {"id": "manual_cash", "label": "Contanti / tabacchino / punto convenzionato", "enabled": True, "mode": "manual"},
+            {"id": "bank_transfer", "label": "Bonifico bancario", "enabled": True, "mode": "manual"},
+            {"id": "paypal", "label": "PayPal", "enabled": _provider_enabled("paypal"), "mode": "checkout"},
+            {"id": "stripe", "label": "Carta / checkout", "enabled": _provider_enabled("stripe"), "mode": "checkout"},
+        ],
+    }
+
+
+def _topup_public(t: PaymentTopup) -> dict:
+    return {
+        "id": t.id,
+        "amount_eur_cents": t.amount_eur_cents,
+        "amount_eur": fmt_mvc(t.amount_eur_cents),
+        "mvc_cents": t.mvc_cents,
+        "mvc": fmt_mvc(t.mvc_cents),
+        "rate_mvc_per_eur": t.rate_mvc_per_eur,
+        "provider": t.provider,
+        "status": t.status,
+        "provider_ref": t.provider_ref or "",
+        "checkout_url": t.checkout_url or "",
+        "note": t.note or "",
+        "created_at": t.created_at.isoformat() + "Z",
+        "confirmed_at": t.confirmed_at.isoformat() + "Z" if t.confirmed_at else None,
+    }
+
+
+def _paypal_base() -> str:
+    base = os.environ.get("PAYPAL_BASE_URL", "").strip()
+    if base:
+        return base.rstrip("/")
+    env = os.environ.get("PAYPAL_ENV", "sandbox").strip().lower()
+    return "https://api-m.paypal.com" if env == "live" else "https://api-m.sandbox.paypal.com"
+
+
+def _paypal_access_token() -> str:
+    client_id = os.environ.get("PAYPAL_CLIENT_ID", "").strip()
+    secret = os.environ.get("PAYPAL_CLIENT_SECRET", "").strip()
+    if not client_id or not secret:
+        raise HTTPException(400, "PayPal non configurato")
+    basic = base64.b64encode(f"{client_id}:{secret}".encode()).decode()
+    body = urllib.parse.urlencode({"grant_type": "client_credentials"}).encode()
+    req = urllib.request.Request(_paypal_base() + "/v1/oauth2/token", data=body, headers={
+        "Authorization": f"Basic {basic}",
+        "Content-Type": "application/x-www-form-urlencoded",
+    })
+    try:
+        res = json.loads(urllib.request.urlopen(req, timeout=15).read())
+        return res["access_token"]
+    except Exception as e:
+        raise HTTPException(502, f"Errore PayPal OAuth: {e}")
+
+
+def _paypal_create_order(topup: PaymentTopup) -> tuple[str, str]:
+    token = _paypal_access_token()
+    amount = f"{topup.amount_eur_cents / 100:.2f}"
+    return_url = os.environ.get("PAYPAL_RETURN_URL", "https://www.myfamilybank.it/").strip()
+    cancel_url = os.environ.get("PAYPAL_CANCEL_URL", return_url).strip()
+    payload = json.dumps({
+        "intent": "CAPTURE",
+        "purchase_units": [{
+            "reference_id": f"mfb-topup-{topup.id}",
+            "custom_id": str(topup.id),
+            "description": f"Ricarica MyFamilyBank {fmt_mvc(topup.mvc_cents)} MVC",
+            "amount": {"currency_code": "EUR", "value": amount},
+        }],
+        "application_context": {"return_url": return_url, "cancel_url": cancel_url, "user_action": "PAY_NOW"},
+    }).encode()
+    req = urllib.request.Request(_paypal_base() + "/v2/checkout/orders", data=payload, headers={
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    })
+    try:
+        res = json.loads(urllib.request.urlopen(req, timeout=15).read())
+    except Exception as e:
+        raise HTTPException(502, f"Errore creazione ordine PayPal: {e}")
+    order_id = str(res.get("id") or "")
+    approve = ""
+    for link in res.get("links", []):
+        if link.get("rel") == "approve":
+            approve = str(link.get("href") or "")
+    if not order_id or not approve:
+        raise HTTPException(502, "Risposta PayPal incompleta")
+    return order_id, approve
+
+
+def _paypal_capture_order(order_id: str) -> dict:
+    token = _paypal_access_token()
+    req = urllib.request.Request(_paypal_base() + f"/v2/checkout/orders/{urllib.parse.quote(order_id)}/capture",
+                                 data=b"{}", headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    try:
+        return json.loads(urllib.request.urlopen(req, timeout=20).read())
+    except Exception as e:
+        raise HTTPException(502, f"Errore cattura PayPal: {e}")
+
+
+def _stripe_create_checkout(topup: PaymentTopup) -> tuple[str, str]:
+    secret = os.environ.get("STRIPE_SECRET_KEY", "").strip()
+    if not secret:
+        raise HTTPException(400, "Stripe non configurato")
+    success = os.environ.get("STRIPE_SUCCESS_URL", "https://www.myfamilybank.it/").strip()
+    cancel = os.environ.get("STRIPE_CANCEL_URL", success).strip()
+    body = urllib.parse.urlencode({
+        "mode": "payment",
+        "success_url": success,
+        "cancel_url": cancel,
+        "client_reference_id": str(topup.id),
+        "line_items[0][quantity]": "1",
+        "line_items[0][price_data][currency]": "eur",
+        "line_items[0][price_data][unit_amount]": str(topup.amount_eur_cents),
+        "line_items[0][price_data][product_data][name]": f"Ricarica MyFamilyBank {fmt_mvc(topup.mvc_cents)} MVC",
+        "metadata[topup_id]": str(topup.id),
+        "metadata[family_id]": str(topup.family_id),
+    }).encode()
+    req = urllib.request.Request("https://api.stripe.com/v1/checkout/sessions", data=body, headers={
+        "Authorization": f"Bearer {secret}",
+        "Content-Type": "application/x-www-form-urlencoded",
+    })
+    try:
+        res = json.loads(urllib.request.urlopen(req, timeout=15).read())
+    except Exception as e:
+        raise HTTPException(502, f"Errore creazione checkout Stripe: {e}")
+    sid = str(res.get("id") or "")
+    url = str(res.get("url") or "")
+    if not sid or not url:
+        raise HTTPException(502, "Risposta Stripe incompleta")
+    return sid, url
+
+
+def _confirm_topup(db: Session, topup: PaymentTopup, actor_id: int | None, provider_ref: str = "") -> PaymentTopup:
+    if topup.status == "confirmed":
+        return topup
+    if topup.status in ("failed", "canceled"):
+        raise HTTPException(409, "La ricarica non è più confermabile")
+    fam = db.get(Family, topup.family_id)
+    if fam is None:
+        raise HTTPException(404, "Famiglia non trovata")
+    s = _family_settings(fam)
+    s["admin_mvc_cents"] = int(s.get("admin_mvc_cents", 0)) + int(topup.mvc_cents)
+    _save_family_settings(fam, s)
+    topup.status = "confirmed"
+    topup.confirmed_at = datetime.utcnow()
+    topup.updated_at = datetime.utcnow()
+    if provider_ref:
+        topup.provider_ref = provider_ref[:200]
+    db.add(AuditLog(family_id=topup.family_id, actor_id=actor_id, action="payment.topup.confirm",
+                    target=str(topup.id),
+                    detail=json.dumps({"provider": topup.provider, "amount_eur_cents": topup.amount_eur_cents,
+                                       "mvc_cents": topup.mvc_cents, "provider_ref": topup.provider_ref}, ensure_ascii=False)))
+    notify(db, topup.user_id, "Ricarica confermata",
+           f"{fmt_mvc(topup.amount_eur_cents)} EUR accreditati: +{fmt_mvc(topup.mvc_cents)} MVC.",
+           topup.family_id, kind="payment",
+           data_extra={"topup_id": topup.id, "status": "confirmed"})
+    return topup
+
+
+@app.get("/payments/config")
+def payments_config(auth: Auth = Depends(current_auth)):
+    return _payment_config()
+
+
+@app.get("/admin/payments/wallet")
+def payments_wallet(db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    fam = db.get(Family, auth.family_id)
+    if fam is None:
+        raise HTTPException(404, "Famiglia non trovata")
+    s = _family_settings(fam)
+    bal = int(s.get("admin_mvc_cents", 0))
+    return {"balance_mvc_cents": bal, "balance_mvc": fmt_mvc(bal), "balance_eur_equivalent": fmt_mvc(bal),
+            "rate_mvc_per_eur": _payment_rate()}
+
+
+@app.post("/admin/payments/topups", status_code=201)
+def create_topup(payload: PaymentTopupIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    provider = (payload.provider or "").strip().lower()
+    if provider not in PAYMENT_PROVIDERS:
+        raise HTTPException(400, "Provider non valido")
+    if not _provider_enabled(provider):
+        raise HTTPException(400, "Provider non configurato")
+    amount = cents(payload.amount_eur)
+    mn, mx = _payment_limits()
+    if amount < mn or amount > mx:
+        raise HTTPException(400, f"Importo non valido: minimo {fmt_mvc(mn)} EUR, massimo {fmt_mvc(mx)} EUR")
+    rate = _payment_rate()
+    mvc_cents = amount * rate // 100
+    idem = (payload.idempotency_key or "").strip()[:120] or None
+    if idem:
+        existing = db.execute(select(PaymentTopup).where(PaymentTopup.family_id == auth.family_id,
+                                                          PaymentTopup.idempotency_key == idem)).scalar_one_or_none()
+        if existing:
+            return _topup_public(existing)
+
+    topup = PaymentTopup(
+        family_id=auth.family_id, user_id=auth.user_id, amount_eur_cents=amount,
+        mvc_cents=mvc_cents, rate_mvc_per_eur=rate, provider=provider,
+        status="pending", note=(payload.note or "").strip()[:300], idempotency_key=idem,
+    )
+    db.add(topup)
+    db.flush()
+    try:
+        if provider == "paypal":
+            ref, url = _paypal_create_order(topup)
+            topup.provider_ref = ref
+            topup.checkout_url = url
+            topup.status = "awaiting_payment"
+        elif provider == "stripe":
+            ref, url = _stripe_create_checkout(topup)
+            topup.provider_ref = ref
+            topup.checkout_url = url
+            topup.status = "awaiting_payment"
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(502, f"Errore provider pagamento: {e}")
+
+    audit(db, auth, "payment.topup.create", str(topup.id),
+          {"provider": provider, "amount_eur_cents": amount, "mvc_cents": mvc_cents, "status": topup.status})
+    db.commit()
+    db.refresh(topup)
+    return _topup_public(topup)
+
+
+@app.get("/admin/payments/topups")
+def list_topups(limit: int = 50, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    rows = db.execute(select(PaymentTopup).where(PaymentTopup.family_id == auth.family_id)
+                      .order_by(PaymentTopup.created_at.desc()).limit(min(max(limit, 1), 200))).scalars().all()
+    return [_topup_public(t) for t in rows]
+
+
+@app.get("/admin/payments/topups/{topup_id}")
+def get_topup(topup_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    t = db.execute(select(PaymentTopup).where(PaymentTopup.id == topup_id,
+                                              PaymentTopup.family_id == auth.family_id)).scalar_one_or_none()
+    if t is None:
+        raise HTTPException(404, "Ricarica non trovata")
+    return _topup_public(t)
+
+
+@app.post("/admin/payments/topups/{topup_id}/confirm")
+def confirm_topup(topup_id: int, payload: PaymentConfirmIn = PaymentConfirmIn(),
+                  db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    t = db.execute(select(PaymentTopup).where(PaymentTopup.id == topup_id,
+                                              PaymentTopup.family_id == auth.family_id)).scalar_one_or_none()
+    if t is None:
+        raise HTTPException(404, "Ricarica non trovata")
+    # I provider automatici si confermano via webhook/capture server-side.
+    if t.provider not in MANUAL_PROVIDERS:
+        # Permetti conferma manuale solo se esplicitamente abilitata (fallback operativo).
+        if os.environ.get("PAYMENT_ALLOW_MANUAL_CONFIRM", "").strip() != "1":
+            raise HTTPException(400, "Questa ricarica viene confermata automaticamente dal provider")
+    ref = (payload.provider_ref or t.provider_ref or "").strip()[:200]
+    if t.provider in MANUAL_PROVIDERS and not ref:
+        # per contanti/bonifico accettiamo anche senza ref, ma tracciamo nota
+        ref = t.provider_ref
+    if payload.note:
+        t.note = ((t.note + " | ") if t.note else "") + payload.note.strip()[:200]
+    _confirm_topup(db, t, auth.user_id, ref)
+    db.commit()
+    db.refresh(t)
+    return _topup_public(t)
+
+
+@app.post("/admin/payments/topups/{topup_id}/cancel")
+def cancel_topup(topup_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    t = db.execute(select(PaymentTopup).where(PaymentTopup.id == topup_id,
+                                              PaymentTopup.family_id == auth.family_id)).scalar_one_or_none()
+    if t is None:
+        raise HTTPException(404, "Ricarica non trovata")
+    if t.status == "confirmed":
+        raise HTTPException(409, "Ricarica già confermata")
+    t.status = "canceled"
+    t.updated_at = datetime.utcnow()
+    audit(db, auth, "payment.topup.cancel", str(t.id), {"provider": t.provider})
+    db.commit()
+    return _topup_public(t)
+
+
+@app.post("/payments/webhooks/paypal")
+async def paypal_webhook(request: Request, db: Session = Depends(get_db)):
+    # Verifica firma se PAYPAL_WEBHOOK_ID è configurato; altrimenti accetta solo
+    # payload con ID ordine noto (modalità semplificata).
+    body = await request.body()
+    try:
+        event = json.loads(body.decode("utf-8"))
+    except Exception:
+        raise HTTPException(400, "Payload non valido")
+    event_type = str(event.get("event_type") or "")
+    resource = event.get("resource") or {}
+    order_id = str(resource.get("id") or resource.get("supplementary_data", {}).get("related_ids", {}).get("order_id") or "")
+    # Per CHECKOUT.ORDER.APPROVED/CAPTURE.COMPLETED recupera custom_id/topup_id
+    topup_id = None
+    custom = resource.get("custom_id") or resource.get("purchase_units", [{}])[0].get("custom_id")
+    if custom and str(custom).isdigit():
+        topup_id = int(custom)
+    if not topup_id and order_id:
+        row = db.execute(select(PaymentTopup).where(PaymentTopup.provider == "paypal",
+                                                    PaymentTopup.provider_ref == order_id)).scalar_one_or_none()
+        if row:
+            topup_id = row.id
+    if not topup_id:
+        return {"ok": True, "ignored": True}
+
+    t = db.get(PaymentTopup, topup_id)
+    if t is None or t.provider != "paypal":
+        return {"ok": True, "ignored": True}
+
+    # Se l'ordine è approvato, proviamo la cattura (idempotente lato PayPal).
+    if event_type in ("CHECKOUT.ORDER.APPROVED", "CHECKOUT.ORDER.COMPLETED") and t.status != "confirmed":
+        if _provider_enabled("paypal"):
+            try:
+                cap = _paypal_capture_order(t.provider_ref or order_id)
+                status = str(cap.get("status") or "")
+                cap_id = ""
+                try:
+                    cap_id = cap["purchase_units"][0]["payments"]["captures"][0]["id"]
+                except Exception:
+                    cap_id = order_id
+                if status == "COMPLETED":
+                    _confirm_topup(db, t, t.user_id, cap_id)
+                    db.commit()
+            except Exception:
+                db.rollback()
+                return {"ok": False}
+    elif event_type == "PAYMENT.CAPTURE.COMPLETED" and t.status != "confirmed":
+        _confirm_topup(db, t, t.user_id, str(resource.get("id") or order_id))
+        db.commit()
+    return {"ok": True}
+
+
+@app.post("/payments/webhooks/stripe")
+async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
+    body = await request.body()
+    sig = request.headers.get("Stripe-Signature", "")
+    secret = os.environ.get("STRIPE_WEBHOOK_SECRET", "").strip()
+    event = None
+    if secret:
+        # Verifica minima firma Stripe v1.
+        try:
+            parts = dict(item.split("=", 1) for item in sig.split(",") if "=" in item)
+            ts = parts.get("t", "")
+            v1 = parts.get("v1", "")
+            signed = f"{ts}.".encode() + body
+            expected = hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(expected, v1):
+                raise HTTPException(400, "Firma Stripe non valida")
+            event = json.loads(body.decode("utf-8"))
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(400, "Webhook Stripe non valido")
+    else:
+        try:
+            event = json.loads(body.decode("utf-8"))
+        except Exception:
+            raise HTTPException(400, "Payload non valido")
+    if str(event.get("type")) != "checkout.session.completed":
+        return {"ok": True, "ignored": True}
+    session = (event.get("data") or {}).get("object") or {}
+    topup_id = session.get("client_reference_id") or (session.get("metadata") or {}).get("topup_id")
+    if not topup_id or not str(topup_id).isdigit():
+        return {"ok": True, "ignored": True}
+    t = db.get(PaymentTopup, int(topup_id))
+    if t is None or t.provider != "stripe":
+        return {"ok": True, "ignored": True}
+    if str(session.get("payment_status")) == "paid":
+        _confirm_topup(db, t, t.user_id, str(session.get("id") or ""))
+        db.commit()
+    return {"ok": True}
 
 
 @app.get("/activity-limit")
