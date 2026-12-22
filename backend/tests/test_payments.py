@@ -184,3 +184,122 @@ def test_paypal_return_page(client):
     r = client.get("/payments/paypal/return", params={"token": "ORDER-123"})
     assert r.status_code == 200
     assert "CHECKOUT.ORDER.COMPLETED" in r.text
+
+
+
+
+def test_giftcard_redeem_flow(client):
+    admin, child, _ = register_family(client, "giftcard@test.local")
+
+    # Crea un buono regalo con codice esplicito
+    r = client.post("/admin/commercial/giftcards", headers=auth(admin), json={
+        "name": "Buono 10 EUR", "value_cents": 1000, "code": "GIFT-ABC-123",
+    })
+    assert r.status_code == 200, r.text
+
+    cards = client.get("/gift-cards", headers=auth(admin)).json()
+    assert len(cards) == 1
+    assert cards[0]["code"] == "GIFT-ABC-123"
+
+    # Il figlio (utente child) può riscattare
+    r3 = client.post("/gift-cards/redeem", headers=auth(child), json={"code": "GIFT-ABC-123"})
+    assert r3.status_code == 201, r3.text
+    out = r3.json()
+    assert out["ok"] is True
+    assert out["amount_mvc"] == "10.00"
+
+    # Il buono è usato
+    cards2 = client.get("/gift-cards", headers=auth(admin)).json()
+    assert cards2[0]["active"] is False
+    # Riscatto duplicato -> 409
+    r4 = client.post("/gift-cards/redeem", headers=auth(child), json={"code": "GIFT-ABC-123"})
+    assert r4.status_code == 409
+    # Codice inesistente -> 404
+    r5 = client.post("/gift-cards/redeem", headers=auth(child), json={"code": "NOPE"})
+    assert r5.status_code == 404
+    # Admin non può riscattare
+    assert client.post("/gift-cards/redeem", headers=auth(admin), json={"code": "GIFT-ABC-123"}).status_code == 400
+
+
+def test_partner_payment_flow(client):
+    admin, child, child_id = register_family(client, "partnerpay@test.local")
+
+    # Crea un negozio convenzionato
+    r = client.post("/admin/commercial/partners", headers=auth(admin), json={
+        "name": "Bar di Roma", "category": "Caffe",
+    })
+    assert r.status_code == 200, r.text
+    partners = client.get("/admin/commercial/partners", headers=auth(admin)).json()
+    partner_id = partners[0]["id"]
+
+    # Il figlio richiede di spendere 50 MVC al negozio
+    r2 = client.post("/partner-payments", headers=auth(child), json={
+        "partner_id": partner_id, "amount_mvc_cents": 5000,
+    })
+    assert r2.status_code == 201, r2.text
+    out = r2.json()
+    assert out["status"] == "pending"
+    pid = out["id"]
+
+    listing = client.get("/partner-payments", headers=auth(child)).json()
+    assert len(listing) == 1
+
+    # Duplicato -> 409
+    r3 = client.post("/partner-payments", headers=auth(child), json={
+        "partner_id": partner_id, "amount_mvc_cents": 5000,
+    })
+    assert r3.status_code == 409
+
+    # Prima ricarichiamo il genitore (100 EUR = 10000 MVC) e lo trasferiamo al figlio
+    top = client.post("/admin/payments/topups", headers=auth(admin), json={
+        "amount_eur": 100, "provider": "manual_cash",
+    })
+    assert top.status_code == 201, top.text
+    c = client.post(f"/admin/payments/topups/{top.json()['id']}/confirm", headers=auth(admin), json={
+        "provider_ref": "RICEVUTA",
+    })
+    assert c.status_code == 200, c.text
+    t = client.post("/admin/payments/transfer", headers=auth(admin), json={
+        "child_id": child_id, "amount_mvc_cents": 10000,
+    })
+    assert t.status_code == 201, t.text
+    w = client.get("/wallets", headers=auth(child)).json()
+    assert w[0]["balance_cents"] == 10000  # 100 MVC = 10000 centesimi
+
+    # Admin approva
+    a = client.post(f"/admin/partner-payments/{pid}/approve", headers=auth(admin))
+    assert a.status_code == 200, a.text
+    assert a.json()["status"] == "approved"
+    # Il wallet del figlio ora ha 50 MVC
+    w2 = client.get("/wallets", headers=auth(child)).json()
+    assert w2[0]["balance_cents"] == 5000
+
+    # Secondo pagamento di 60 MVC → saldo insufficiente → 400
+    r4 = client.post("/partner-payments", headers=auth(child), json={
+        "partner_id": partner_id, "amount_mvc_cents": 6000,
+    })
+    assert r4.status_code == 201
+    a2 = client.post(f"/admin/partner-payments/{r4.json()['id']}/approve", headers=auth(admin))
+    assert a2.status_code == 400
+
+    # Reject il pagamento di 6000 MVC (saldo insufficiente per l'approvazione)
+    rej = client.post(f"/admin/partner-payments/{r4.json()['id']}/reject", headers=auth(admin))
+    assert rej.status_code == 200, rej.text
+
+    # Reject path
+    r5 = client.post("/partner-payments", headers=auth(child), json={
+        "partner_id": partner_id, "amount_mvc_cents": 1000,
+    })
+    assert r5.status_code == 201, r5.text
+    pid2 = r5.json()["id"]
+    a3 = client.post(f"/admin/partner-payments/{pid2}/reject", headers=auth(admin))
+    assert a3.status_code == 200
+    assert a3.json()["status"] == "rejected"
+
+
+def test_partners_list(client):
+    admin, child, _ = register_family(client, "partners-list@test.local")
+    r = client.post("/admin/commercial/partners", headers=auth(admin), json={"name": "Bar di Roma"})
+    assert r.status_code == 200, r.text
+    lst = client.get("/partners", headers=auth(child)).json()
+    assert len(lst) == 1 and lst[0]["name"] == "Bar di Roma"

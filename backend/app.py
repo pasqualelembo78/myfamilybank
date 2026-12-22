@@ -629,6 +629,7 @@ def _migrate():
         "CREATE INDEX IF NOT EXISTS ix_sos_family_child_created ON sos_alerts (family_id, child_id, created_at)",
         # Pagamenti: ricariche reali del wallet genitore.
         "CREATE INDEX IF NOT EXISTS ix_payment_topup_family_created ON payment_topups (family_id, created_at)",
+        "ALTER TABLE gift_cards ADD COLUMN IF NOT EXISTS code VARCHAR(64)",
         "CREATE INDEX IF NOT EXISTS ix_payment_topup_provider_ref ON payment_topups (provider, provider_ref)",
     ]
     with engine.begin() as conn:
@@ -1205,6 +1206,15 @@ class PaymentTransferIn(BaseModel):
     child_id: int
     amount_mvc_cents: int
     idempotency_key: str | None = None
+
+
+class GiftCardRedeemIn(BaseModel):
+    code: str
+
+
+class PartnerPaymentIn(BaseModel):
+    partner_id: int
+    amount_mvc_cents: int
 
 
 # ───────────────────────── Endpoint base ─────────────────────────
@@ -2044,6 +2054,160 @@ async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
         _confirm_topup(db, t, t.user_id, str(session.get("id") or ""))
         db.commit()
     return {"ok": True}
+
+
+# ───────────────────────── Buoni regalo e pagamenti in negozi convenzionati ─────────────────────────
+
+def _family_child_for_simple_action(db: Session, auth: Auth) -> Child:
+    """Figlio corrente (stesso criterio dei redemptions)."""
+    ids = visible_child_ids(db, auth)
+    if not ids:
+        raise HTTPException(403, "Nessun profilo figlio associato")
+    return db.get(Child, ids[0])
+
+
+@app.post("/gift-cards/redeem", status_code=201)
+def redeem_gift_card(payload: GiftCardRedeemIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    if auth.is_admin:
+        raise HTTPException(400, "Usa l'app User per riscattare buoni regalo")
+    child = _family_child_for_simple_action(db, auth)
+    code = (payload.code or "").strip()
+    if not code:
+        raise HTTPException(400, "Codice obbligatorio")
+    gc = db.execute(select(GiftCard).where(GiftCard.code == code)).scalar_one_or_none()
+    if gc is None:
+        raise HTTPException(404, "Buono regalo non trovato")
+    if not gc.active:
+        raise HTTPException(409, "Buono regalo già utilizzato")
+    if int(gc.value_cents) <= 0:
+        raise HTTPException(400, "Buono regalo senza valore")
+    rate = _payment_rate()
+    mvc_cents = int(gc.value_cents) * rate // 100
+    w = wallet_for(db, auth.family_id, child.id)
+    entry = add_ledger(db, auth, w, child.id, mvc_cents, "giftcard_redemption",
+                       f"Buono regalo: {gc.name}", idem=f"giftcard:{gc.id}")
+    gc.active = False
+    audit(db, auth, "giftcard.redeem", gc.name,
+          {"child_id": child.id, "code": code, "mvc_cents": mvc_cents})
+    if child.user_id:
+        notify(db, child.user_id, "Buono regalo riscattato",
+               f"{fmt_mvc(mvc_cents)} MVC sono arrivati nel tuo portafoglio.",
+               auth.family_id, kind="payment",
+               data_extra={"kind": "giftcard_redemption", "transaction_id": entry.id,
+                           "amount_mvc_cents": mvc_cents})
+    db.commit()
+    return {"ok": True, "gift_card": gc.name, "amount_mvc": fmt_mvc(mvc_cents),
+            "transaction_id": entry.id}
+
+
+@app.get("/partners")
+def list_partners_public(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    rows = db.execute(select(PartnerBusiness).where(PartnerBusiness.family_id == auth.family_id,
+                                                    PartnerBusiness.active == True)).scalars().all()
+    return [{"id": p.id, "name": p.name, "category": p.category, "link": p.link} for p in rows]
+
+
+@app.get("/gift-cards")
+def list_gift_cards(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    rows = db.execute(select(GiftCard).where(GiftCard.family_id == auth.family_id)).scalars().all()
+    return [{"id": g.id, "name": g.name, "provider": g.provider,
+             "value_cents": int(g.value_cents or 0), "active": g.active,
+             "code": g.code or ""} for g in rows]
+
+
+@app.post("/partner-payments", status_code=201)
+def create_partner_payment(payload: PartnerPaymentIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    if auth.is_admin:
+        raise HTTPException(400, "Usa l'app User per richiedere pagamenti in negozi")
+    child = _family_child_for_simple_action(db, auth)
+    partner = db.execute(select(PartnerBusiness).where(PartnerBusiness.id == payload.partner_id,
+                                                        PartnerBusiness.family_id == auth.family_id,
+                                                        PartnerBusiness.active == True)).scalar_one_or_none()
+    if partner is None:
+        raise HTTPException(404, "Negozio non trovato")
+    amount = int(payload.amount_mvc_cents)
+    if amount <= 0:
+        raise HTTPException(400, "Importo deve essere positivo")
+    pending = db.execute(
+        select(PartnerPayment).where(PartnerPayment.partner_id == partner.id, PartnerPayment.child_id == child.id,
+                                      PartnerPayment.status == "pending")
+    ).scalar_one_or_none()
+    if pending:
+        raise HTTPException(409, "Richiesta già in attesa per questo negozio")
+    p = PartnerPayment(family_id=auth.family_id, partner_id=partner.id, child_id=child.id,
+                      amount_cents=amount, status="pending")
+    db.add(p); db.flush()
+    audit(db, auth, "partner_payment.request", partner.name,
+          {"child_id": child.id, "partner_id": partner.id, "amount_mvc_cents": amount})
+    db.commit()
+    return {"id": p.id, "partner_id": partner.id, "child_id": child.id,
+            "amount_mvc_cents": amount, "status": p.status}
+
+
+@app.get("/partner-payments")
+def list_partner_payments(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    stmt = select(PartnerPayment).where(PartnerPayment.family_id == auth.family_id)
+    if not auth.is_admin:
+        stmt = stmt.where(PartnerPayment.child_id.in_(visible_child_ids(db, auth)))
+    rows = db.execute(stmt.order_by(PartnerPayment.requested_at.desc(), PartnerPayment.id.desc())
+                      .limit(min(max(50, 1), 200))).scalars().all()
+    out = []
+    for p in rows:
+        partner = db.get(PartnerBusiness, p.partner_id)
+        child = db.get(Child, p.child_id)
+        out.append({
+            "id": p.id, "partner_id": p.partner_id, "child_id": p.child_id,
+            "child_name": child.name if child else "",
+            "amount_mvc_cents": p.amount_cents, "amount_mvc": fmt_mvc(p.amount_cents),
+            "partner_name": partner.name if partner else "",
+            "status": p.status,
+            "date": p.requested_at.strftime("%d/%m/%Y %H:%M"),
+        })
+    return out
+
+
+def review_partner_payment(partner_payment_id: int, approve: bool, db: Session, auth: Auth) -> dict:
+    p = db.execute(select(PartnerPayment).where(PartnerPayment.id == partner_payment_id,
+                                                 PartnerPayment.family_id == auth.family_id)).scalar_one_or_none()
+    if p is None:
+        raise HTTPException(404, "Pagamento in negozio non trovato")
+    if p.status != "pending":
+        raise HTTPException(409, "Pagamento già gestito")
+    partner = db.get(PartnerBusiness, p.partner_id)
+    child = db.get(Child, p.child_id)
+    if partner is None or not partner.active:
+        raise HTTPException(409, "Negozio non più disponibile")
+    if approve:
+        w = wallet_for(db, auth.family_id, child.id, lock=True)
+        if balance_of(db, w.id) < p.amount_cents:
+            raise HTTPException(400, f"Saldo insufficiente: servono {p.amount_cents} MVC, disponibili {balance_of(db, w.id)} MVC")
+        add_ledger(db, auth, w, child.id, -p.amount_cents, "partner_payment",
+                   f"Pagamento in {partner.name}", ref_type="partner_payment", ref_id=p.id,
+                   idem=f"partner_payment:{p.id}")
+    p.status = "approved" if approve else "rejected"
+    p.reviewed_at = datetime.utcnow()
+    p.reviewed_by = auth.user_id
+    audit(db, auth, "partner_payment.approve" if approve else "partner_payment.reject", str(p.id),
+          {"child_id": p.child_id, "partner_id": p.partner_id, "amount_mvc_cents": p.amount_cents})
+    if child and child.user_id:
+        if approve:
+            msg = f"{fmt_mvc(p.amount_cents)} MVC spesi a {partner.name if partner else '?'}"
+        else:
+            msg = f"La richiesta a {partner.name if partner else '?'} non è stata approvata"
+        notify(db, child.user_id, "Pagamento approvato" if approve else "Pagamento rifiutato", msg,
+               auth.family_id)
+    db.commit()
+    return {"id": p.id, "status": p.status}
+
+
+@app.post("/admin/partner-payments/{partner_payment_id}/approve")
+def approve_partner_payment(partner_payment_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    return review_partner_payment(partner_payment_id, True, db, auth)
+
+
+@app.post("/admin/partner-payments/{partner_payment_id}/reject")
+def reject_partner_payment(partner_payment_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    return review_partner_payment(partner_payment_id, False, db, auth)
 
 
 @app.get("/activity-limit")
@@ -6273,8 +6437,25 @@ class GiftCard(Base):
     name = Column(String(160), nullable=False)
     provider = Column(String(200), nullable=True)
     value_cents = Column(Integer, default=0, nullable=False)
+    code = Column(String(64), unique=True, nullable=True)
     active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class PartnerPayment(Base):
+    __tablename__ = "partner_payments"
+    __table_args__ = (
+        Index("ix_partner_payment_family_child", "family_id", "child_id", "requested_at"),
+    )
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    partner_id = Column(Integer, ForeignKey("partner_businesses.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    amount_cents = Column(Integer, nullable=False)  # MVC in centesimi
+    status = Column(String(16), default="pending", nullable=False)  # pending|approved|rejected
+    requested_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    reviewed_at = Column(DateTime, nullable=True)
+    reviewed_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
 
 class AdPlacement(Base):
@@ -6360,6 +6541,7 @@ class GiftCardIn(BaseModel):
     name: str
     provider: str | None = None
     value_cents: int = 0
+    code: str | None = None
     active: bool = True
 
 
@@ -6673,9 +6855,12 @@ def list_giftcards(db: Session = Depends(get_db), auth: Auth = Depends(admin_onl
 
 @app.post("/admin/commercial/giftcards")
 def create_giftcard(payload: GiftCardIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    code = (payload.code or "").strip()[:64] or f"GIFT-{uuid.uuid4().hex[:8].upper()}"
+    if db.execute(select(GiftCard).where(GiftCard.code == code)).scalar_one_or_none():
+        raise HTTPException(409, "Codice già in uso")
     db.add(GiftCard(family_id=auth.family_id, name=payload.name[:160],
                     provider=payload.provider, value_cents=max(0, int(payload.value_cents or 0)),
-                    active=payload.active))
+                    code=code, active=payload.active))
     db.commit()
     return {"ok": True}
 
@@ -6685,6 +6870,11 @@ def update_giftcard(giftcard_id: int, payload: GiftCardIn, db: Session = Depends
     g = db.execute(select(GiftCard).where(GiftCard.id == giftcard_id)).scalar_one_or_none()
     if g is None:
         raise HTTPException(404, "Gift card non trovata")
+    if payload.code is not None:
+        code = payload.code.strip()[:64]
+        if db.execute(select(GiftCard).where(GiftCard.code == code, GiftCard.id != giftcard_id)).scalar_one_or_none():
+            raise HTTPException(409, "Codice già in uso")
+        g.code = code
     g.name = (payload.name or g.name)[:160]
     g.provider = payload.provider
     g.value_cents = max(0, int(payload.value_cents or 0))

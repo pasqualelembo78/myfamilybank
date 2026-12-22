@@ -109,3 +109,22 @@ spesa in circuito convenzionato, e cash-out tramite partner autorizzato
   figlio riceve gli MVC nel suo wallet: può spenderli (premio, obiettivo),
   non può prelevare denaro reale. UI: sezione "Trasferisci al figlio" in
   `AdminPaymentsActivity`.
+
+### 7. Buoni regalo e pagamenti in negozi convenzionati (circuito chiuso)
+
+- `POST /admin/commercial/giftcards` accetta un campo opzionale `code`; se
+  assente viene generato (`GIFT-XXXX`). `PATCH` può cambiare il codice
+  (univoco per famiglia).
+- `GET /gift-cards` (lista buoni con codice e stato).
+- `POST /gift-cards/redeem` (solo il dispositivo User/figlio): riscatta un
+  buono per codice, lo segna utilizzato e accredita il suo valore (convertito
+  in MVC con il cambio) nel wallet del figlio corrente.
+- `GET /partners`: lista negozi convenzionati attivi della famiglia.
+- `POST /partner-payments` (solo il figlio): richiede di spendere
+  `amount_mvc_cents` MVC in un negozio (un solo pending per figlio+negozio).
+- `GET /partner-payments` (lista; per Admin vedi tutte).
+- `POST /admin/partner-payments/{id}/approve|reject`: su approvazione il
+  wallet del figlio viene sdebitato dell'importo.
+
+UI: `GiftCardRedeemActivity` (kid, inserimento codice), `PartnerPaymentActivity`
+(kid, scelta negozio + importo) e `PartnerPaymentAdminActivity` (approva/rifiuta).
