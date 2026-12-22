@@ -22,6 +22,7 @@ class AdminPaymentsActivity : BaseNavActivity() {
     private lateinit var amountInput: EditText
     private lateinit var noteInput: EditText
     private lateinit var listBox: LinearLayout
+    private lateinit var transferListBox: LinearLayout
     private lateinit var transferChildSpinner: Spinner
     private lateinit var transferAmountInput: EditText
     private val providerIds = mutableListOf<String>()
@@ -74,13 +75,17 @@ class AdminPaymentsActivity : BaseNavActivity() {
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(listBox)
 
+        root.addView(UiKit.section(this, "Trasferimenti al figlio"))
+        transferListBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(UiKit.card(this, transferListBox))
+
         setContentView(UiKit.scroll(this, root))
         loadConfig()
     }
 
     override fun onResume() {
         super.onResume()
-        if (SessionManager.isLoggedIn(this) && SessionManager.isAdmin()) { loadWallet(); loadTopups() }
+        if (SessionManager.isLoggedIn(this) && SessionManager.isAdmin()) { loadWallet(); loadTopups(); loadTransfers() }
     }
 
     private fun loadConfig() {
@@ -107,7 +112,7 @@ class AdminPaymentsActivity : BaseNavActivity() {
             providerSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, providerLabels).also {
                 it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
             }
-            loadWallet(); loadTopups(); loadTransferChildren()
+            loadWallet(); loadTopups(); loadTransferChildren(); loadTransfers()
         }
     }
 
@@ -115,7 +120,7 @@ class AdminPaymentsActivity : BaseNavActivity() {
         doAsync({ ApiClient.get(this, "/family/members") }) { r ->
             if (!r.ok) return@doAsync
             childIds.clear(); childNames.clear()
-            childIds.add(0); childNames.add("Figlio corrente del genitore (facoltativo)")
+            childIds.add(0); childNames.add("Tutti i figli")
             val a = r.arr()
             for (i in 0 until a.length()) {
                 val o = a.getJSONObject(i)
@@ -140,7 +145,7 @@ class AdminPaymentsActivity : BaseNavActivity() {
             val already = r.json().optBoolean("already", false)
             toast(if (already) "Trasferimento già applicato" else "Trasferimento completato: il figlio ha ${r.json().optString("amount_mvc_cents", "0")} MVC nel wallet")
             transferAmountInput.setText("")
-            loadWallet(); loadTopups(); loadTransferChildren()
+            loadWallet(); loadTopups(); loadTransferChildren(); loadTransfers()
         }
     }
 
@@ -193,6 +198,30 @@ class AdminPaymentsActivity : BaseNavActivity() {
         }
     }
 
+    private fun loadTransfers() {
+        doAsync({ ApiClient.get(this, "/admin/payments/transfers?limit=50") }) { r ->
+            transferListBox.removeAllViews()
+            if (!r.ok) {
+                transferListBox.addView(UiKit.row(this, "Trasferimenti", r.message()))
+                return@doAsync
+            }
+            val a = r.arr()
+            if (a.length() == 0) {
+                transferListBox.addView(UiKit.row(this, "Trasferimenti", "Nessuno"))
+                return@doAsync
+            }
+            for (i in 0 until a.length()) addTransferCard(a.getJSONObject(i))
+        }
+    }
+
+    private fun addTransferCard(o: JSONObject) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(UiKit.row(this, "➡️ ${o.optString("amount_mvc")} MVC", "dal saldo genitore"))
+        box.addView(UiKit.row(this, "Figlio", o.optString("child_name", "Figlio")))
+        box.addView(UiKit.row(this, "Quando", fmtTime(o.optString("date"))))
+        transferListBox.addView(UiKit.card(this, box))
+    }
+
     private fun addTopupCard(o: JSONObject) {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val st = o.optString("status")
@@ -227,22 +256,16 @@ class AdminPaymentsActivity : BaseNavActivity() {
                 val p = JSONObject().put("provider_ref", refInput.text.toString().trim())
                 doAsync({ ApiClient.postJson(this, "/admin/payments/topups/${o.optInt("id")}/confirm", p) }) { rr ->
                     toast(if (rr.ok) "Ricarica confermata: MVC accreditati" else rr.message())
-                    if (rr.ok) { loadWallet(); loadTopups() }
+                    if (rr.ok) { loadWallet(); loadTopups(); loadTransfers() }
                 }
             })
             row.addView(actionButton("Annulla", "#C62828") {
                 doAsync({ ApiClient.postJson(this, "/admin/payments/topups/${o.optInt("id")}/cancel", JSONObject()) }) { rr ->
                     toast(if (rr.ok) "Ricarica annullata" else rr.message())
-                    if (rr.ok) loadTopups()
+                    if (rr.ok) { loadTopups(); loadTransfers() }
                 }
             })
             box.addView(row)
-        } else if (st == "awaiting_payment") {
-            box.addView(UiKit.button(this, "Ho completato il pagamento (verifica)", "#EF6C00") {
-                // Per provider automatici la conferma arriva da webhook; qui solo refresh.
-                loadWallet(); loadTopups()
-                toast("Se il pagamento è stato completato, il saldo si aggiornerà alla conferma del provider.")
-            })
         }
         listBox.addView(UiKit.card(this, box))
     }
