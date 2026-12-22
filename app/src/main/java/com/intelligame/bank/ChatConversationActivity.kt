@@ -72,6 +72,9 @@ class ChatConversationActivity : BaseNavActivity() {
         }
         input = EditText(this).apply {
             hint = "Scrivi un messaggio..."
+            // Il tema è scuro: senza colore esplicito il testo resta bianco su bianco.
+            setTextColor(Color.parseColor("#303047"))
+            setHintTextColor(Color.parseColor("#77758B"))
             maxLines = 4
             background = GradientDrawable().apply {
                 cornerRadius = dp(18).toFloat(); setColor(Color.WHITE)
