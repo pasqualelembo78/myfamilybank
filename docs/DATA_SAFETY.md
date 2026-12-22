@@ -16,6 +16,7 @@ Dati raccolti dalle app Android (User e Admin) e dal backend:
 | Check-in e messaggi SOS | Dati di sicurezza / messaggi | Inviati dal figlio; posizione allegata solo se GPS già condiviso | safety |
 | Codice buono regalo | Codice identificativo | Assegnato dal genitore per un buono da riscattare | gift_card |
 | Pagamenti in negozi convenzionati (richieste e importo) | Dati di spesa | Richieste del figlio su negozi attivi della famiglia; importo in MVC | partner_payment |
+| Ricalibrazioni di topup (importo, metodo, riferimento provider, nota) | Dati di transazione | Inseriti dall'admin per le ricariche reali | payment |
 
 Non raccolta: dati personali per pubblicità, profilazione, vendita di dati.
 Check-in e SOS non richiedono nuovi permessi Android e non effettuano chiamate o SMS
