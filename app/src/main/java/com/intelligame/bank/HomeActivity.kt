@@ -80,6 +80,12 @@ class HomeActivity : BaseNavActivity() {
         header.addView(circleButton("🔔", lilac) {
             startActivity(Intent(this, SettingsActivity::class.java).putExtra("tab", "notifications"))
         })
+        header.addView(circleButton("📋", blue) {
+            startActivity(Intent(this, AppLogActivity::class.java))
+        }.apply {
+            contentDescription = "Log applicazione"
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { leftMargin = dp(8) }
+        })
         contentRoot.addView(header)
 
         contentRoot.addView(text(if (admin) "Ciao, $name! 👋" else "Ciao, $name! 🌟", 27f, ink, true))
@@ -108,6 +114,7 @@ class HomeActivity : BaseNavActivity() {
         })
         contentRoot.addView(balance)
         contentRoot.addView(chatTile(true))
+        contentRoot.addView(logTile())
 
         section("La tua famiglia", family)
         contentRoot.addView(wideTile("👨‍👩‍👧‍👦", "Famiglia", "Persone e profili", blue) {
@@ -141,6 +148,7 @@ class HomeActivity : BaseNavActivity() {
         })
         contentRoot.addView(balance)
         contentRoot.addView(chatTile(false))
+        contentRoot.addView(logTile())
 
         section("Cosa vuoi fare oggi?", "Ogni piccolo passo è un grande traguardo!")
         contentRoot.addView(wideTile("🚀", "Attività", "Completa le missioni e guadagna MVC!", blue) {
@@ -183,6 +191,12 @@ class HomeActivity : BaseNavActivity() {
                 }
             }
         }
+    }
+
+    private fun logTile(): LinearLayout = wideTile(
+        "📋", "Log applicazione", "Eventi e diagnostica · copia o condividi", blue
+    ) {
+        startActivity(Intent(this, AppLogActivity::class.java))
     }
 
     private fun chatTile(admin: Boolean): LinearLayout {
