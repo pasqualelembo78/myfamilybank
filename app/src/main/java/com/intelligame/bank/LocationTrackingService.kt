@@ -53,8 +53,16 @@ class LocationTrackingService : Service() {
         private const val MIN_DISTANCE_M = 25f
 
         fun start(c: Context) {
+            // Come per UsageCollectorService: mai avviare un FGS senza poterlo
+            // promuovere subito a foreground (anche al boot o dopo un aggiornamento).
+            if (!LocationStore.isSharingEnabled(c) || !hasLocationPermission(c)) return
             val i = Intent(c, LocationTrackingService::class.java).setAction(ACTION_START)
-            if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
+            try {
+                ContextCompat.startForegroundService(c, i)
+                CrashlyticsHelper.log("location_service_start")
+            } catch (e: Exception) {
+                CrashlyticsHelper.recordNonFatal("location_service_start_error", e)
+            }
         }
 
         fun stop(c: Context) {
@@ -102,20 +110,50 @@ class LocationTrackingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Promuove subito a foreground prima di qualsiasi return/stopSelf.
+        promoteToForeground()
+
         when (intent?.action) {
-            ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
+            ACTION_STOP -> {
+                stopForeground(true)
+                stopSelf()
+                return START_NOT_STICKY
+            }
             ACTION_CHECK -> { reportState(); return START_STICKY }
         }
         if (!LocationStore.isSharingEnabled(this) || !hasLocationPermission(this)) {
+            stopForeground(true)
             stopSelf()
             return START_NOT_STICKY
         }
-        startForeground(1001, buildNotification())
         requestUpdates(force = false)
         requestImmediateFix()
         reportState()
         handler.post(syncRunnable)
         return START_STICKY
+    }
+
+    private fun promoteToForeground() {
+        try {
+            val n = buildNotification()
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(1001, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            } else {
+                startForeground(1001, n)
+            }
+        } catch (e: Exception) {
+            CrashlyticsHelper.recordNonFatal("location_service_fgs_error", e)
+            try {
+                val fallback = Notification.Builder(this, CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.ic_dialog_map)
+                    .build()
+                if (Build.VERSION.SDK_INT >= 29) {
+                    startForeground(1001, fallback, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+                } else {
+                    startForeground(1001, fallback)
+                }
+            } catch (_: Exception) { }
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

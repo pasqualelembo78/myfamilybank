@@ -49,8 +49,18 @@ class UsageCollectorService : Service() {
         private const val INTERVAL_MS = 30 * 60 * 1000L
 
         fun start(c: Context) {
+            // Android 8+ richiede startForeground() entro pochi secondi da
+            // startForegroundService(): non avviare il servizio se manca il
+            // permesso, altrimenti il sistema lancia
+            // ForegroundServiceDidNotStartInTimeException (crash dell'app).
+            if (!hasUsageStatsPermission(c)) return
             val i = Intent(c, UsageCollectorService::class.java).setAction(ACTION_START)
-            if (Build.VERSION.SDK_INT >= VERSION_CODES.O) c.startForegroundService(i) else c.startService(i)
+            try {
+                ContextCompat.startForegroundService(c, i)
+                CrashlyticsHelper.log("usage_service_start")
+            } catch (e: Exception) {
+                CrashlyticsHelper.recordNonFatal("usage_service_start_error", e)
+            }
         }
 
         fun stop(c: Context) {
@@ -76,17 +86,26 @@ class UsageCollectorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Promuove subito a foreground prima di qualsiasi return/stopSelf:
+        // è il requisito di Android 8+ per startForegroundService().
+        promoteToForeground()
+
         when (intent?.action) {
-            ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
+            ACTION_STOP -> {
+                stopForeground(true)
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
         if (!hasUsageStatsPermission(this)) {
+            stopForeground(true)
             stopSelf()
             return START_NOT_STICKY
         }
         if (running) return START_STICKY
         running = true
-        startForeground(1002, buildNotification("Rilevamento utilizzo attivo"))
-        collectOnce()
+        // La raccolta non deve ritardare la promozione a foreground.
+        handler.post { collectOnce() }
         handler.postDelayed(object : Runnable {
             override fun run() {
                 if (running) {
@@ -96,6 +115,30 @@ class UsageCollectorService : Service() {
             }
         }, INTERVAL_MS)
         return START_STICKY
+    }
+
+    private fun promoteToForeground() {
+        try {
+            val n = buildNotification("Rilevamento utilizzo attivo")
+            // targetSdk 35: il tipo del servizio deve coincidere con il manifest.
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(1002, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(1002, n)
+            }
+        } catch (e: Exception) {
+            CrashlyticsHelper.recordNonFatal("usage_service_fgs_error", e)
+            try {
+                val fallback = Notification.Builder(this, CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.ic_menu_compass)
+                    .build()
+                if (Build.VERSION.SDK_INT >= 34) {
+                    startForeground(1002, fallback, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } else {
+                    startForeground(1002, fallback)
+                }
+            } catch (_: Exception) { }
+        }
     }
 
     override fun onDestroy() {
@@ -173,9 +216,12 @@ class UsageCollectorService : Service() {
     }
 
     private fun buildNotification(text: String): Notification {
-        val ch = NotificationChannel(CHANNEL_ID, "Digital Wellbeing", android.app.NotificationManager.IMPORTANCE_LOW)
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(ch)
+        try {
+            val ch = NotificationChannel(CHANNEL_ID, "Digital Wellbeing", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
+        } catch (e: Exception) {
+            CrashlyticsHelper.recordNonFatal("usage_service_channel_error", e)
+        }
         return Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Digital Wellbeing")
             .setContentText(text)
