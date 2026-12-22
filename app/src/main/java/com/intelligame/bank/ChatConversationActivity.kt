@@ -19,6 +19,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.io.File
 import java.io.FileOutputStream
 import org.json.JSONObject
@@ -103,6 +105,17 @@ class ChatConversationActivity : BaseNavActivity() {
             addView(bottom)
         }
         setContentView(root)
+        // Quando compare la tastiera, porta in fondo le ultime bolle così il
+        // testo appena scritto non finisce nascosto sotto la tastiera.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
+            if (insets.getInsets(WindowInsetsCompat.Type.ime()).bottom > 0) {
+                scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+            }
+            insets
+        }
+        input.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        }
         loadConversation()
         reload()
     }

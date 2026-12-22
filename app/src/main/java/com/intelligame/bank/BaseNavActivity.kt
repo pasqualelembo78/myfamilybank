@@ -86,6 +86,15 @@ open class BaseNavActivity : AppCompatActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         ViewCompat.setOnApplyWindowInsetsListener(shell) { _, insets ->
             val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val keyboardOpen = ime.bottom > 0
+            // Con la tastiera aperta (es. mentre si scrive in chat) banner e
+            // barra inferiore si nascondono e lo spazio dell'IME viene riservato
+            // in fondo al contenitore: così il campo di scrittura e le ultime
+            // bolle restano sempre sopra la tastiera, sia in User sia in Admin.
+            bannerHolder.visibility = if (keyboardOpen) View.GONE else View.VISIBLE
+            bottomNavView?.visibility = if (keyboardOpen) View.GONE else View.VISIBLE
+            shell.setPadding(0, 0, 0, if (keyboardOpen) ime.bottom else 0)
             // 12dp di spazio libero tra la fine del contenuto scrollabile e il banner.
             contentWrapper.setPadding(0, sys.top, 0, dp(12))
             bottomNavView?.setPadding(0, dp(4), 0, dp(6) + sys.bottom)
