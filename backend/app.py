@@ -18,7 +18,7 @@ from pathlib import Path
 import jwt
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from passlib.context import CryptContext
 from pydantic import BaseModel
 from sqlalchemy import (
@@ -1633,8 +1633,9 @@ def _paypal_access_token() -> str:
 def _paypal_create_order(topup: PaymentTopup) -> tuple[str, str]:
     token = _paypal_access_token()
     amount = f"{topup.amount_eur_cents / 100:.2f}"
-    return_url = os.environ.get("PAYPAL_RETURN_URL", "https://www.myfamilybank.it/").strip()
-    cancel_url = os.environ.get("PAYPAL_CANCEL_URL", return_url).strip()
+    default_base = os.environ.get("PUBLIC_API_BASE", "https://www.myfamilybank.it/api")
+    return_url = os.environ.get("PAYPAL_RETURN_URL", f"{default_base.rstrip('/')}/payments/paypal/return").strip()
+    cancel_url = os.environ.get("PAYPAL_CANCEL_URL", "https://www.myfamilybank.it/").strip()
     payload = json.dumps({
         "intent": "CAPTURE",
         "purchase_units": [{
@@ -1962,25 +1963,46 @@ async def paypal_webhook(request: Request, db: Session = Depends(get_db)):
 
     # Se l'ordine è approvato, proviamo la cattura (idempotente lato PayPal).
     if event_type in ("CHECKOUT.ORDER.APPROVED", "CHECKOUT.ORDER.COMPLETED") and t.status != "confirmed":
-        if _provider_enabled("paypal"):
+        try:
+            cap = _paypal_capture_order(t.provider_ref or order_id)
+            status = str(cap.get("status") or "")
+            cap_id = ""
             try:
-                cap = _paypal_capture_order(t.provider_ref or order_id)
-                status = str(cap.get("status") or "")
-                cap_id = ""
-                try:
-                    cap_id = cap["purchase_units"][0]["payments"]["captures"][0]["id"]
-                except Exception:
-                    cap_id = order_id
-                if status == "COMPLETED":
-                    _confirm_topup(db, t, t.user_id, cap_id)
-                    db.commit()
+                cap_id = cap["purchase_units"][0]["payments"]["captures"][0]["id"]
             except Exception:
-                db.rollback()
-                return {"ok": False}
+                cap_id = order_id
+            if status == "COMPLETED":
+                _confirm_topup(db, t, t.user_id, cap_id)
+                db.commit()
+        except Exception:
+            db.rollback()
+            return {"ok": False}
     elif event_type == "PAYMENT.CAPTURE.COMPLETED" and t.status != "confirmed":
         _confirm_topup(db, t, t.user_id, str(resource.get("id") or order_id))
         db.commit()
     return {"ok": True}
+
+
+@app.get("/payments/paypal/return")
+def paypal_return(return_url: str | None = None):
+    """Pagina di ritorno di PayPal dopo l'approvazione: completa la cattura dell'ordine."""
+    html = """<!doctype html><html><body><script>
+(async () => {
+  const params = new URLSearchParams(location.search);
+  const token = params.get("token");
+  if (token) {
+    try {
+      await fetch("%s/payments/webhooks/paypal", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({event_type: "CHECKOUT.ORDER.COMPLETED", resource: {id: token}})
+      });
+    } catch (e) {}
+  }
+  document.body.textContent = "Pagamento completato. Puoi tornare a MyFamilyBank.";
+})();
+</script></body></html>""" % (os.environ.get("PUBLIC_API_BASE", "https://www.myfamilybank.it/api").rstrip("/"))
+    return HTMLResponse(html)
 
 
 @app.post("/payments/webhooks/stripe")

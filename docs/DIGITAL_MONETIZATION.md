@@ -96,6 +96,12 @@ Fasi successive (out of scope per ora): trasferimento genitore→figlio con fond
 spesa in circuito convenzionato, e cash-out tramite partner autorizzato
 (PS2/AML). Vedi docs/SAFETY_CHECKIN_SOS.md e docs/PRIVACY_POLICY.md.
 
+- PayPal: dopo la creazione dell'ordine (`_paypal_create_order`), `checkout_url`
+  è il link di approvazione. Al completare l'approvazione, PayPal reindirizza
+  a `/payments/paypal/return?token=...`; quella pagina invia
+  `CHECKOUT.ORDER.COMPLETED` a `/payments/webhooks/paypal`, che cattura
+  (moneta di `CAP-xx`) e accredita il topup.
+
 - `GET /admin/payments/transfers?child_id=` e `POST /admin/payments/transfer`
   (admin-only): trasferimento dal saldo genitore (fondi reali) al wallet di un
   figlio, con idempotenza (`idempotency_key`), audit e notifica al figlio
