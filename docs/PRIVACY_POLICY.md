@@ -44,6 +44,11 @@ pubblicazione su Google Play (sezione "Privacy Policy" del Play Console).
   con stato di presa in carico/chiusura e nota facoltativa del genitore.
 - Eventuale ultima posizione GPS nota allegata solo se la condivisione GPS è già
   attiva con consenso e il rilevamento è recente (entro 30 minuti).
+- Registri delle ricariche (importo, metodo, riferimento del provider, nota)
+  e dei buoni regalo (codice, stato) e dei pagamenti in negozi convenzionati
+  (richiesta, importo in MVC, stato) sono conservati per la famiglia e
+  accessibili solo ai membri con token JWT della famiglia.
+
 - L'app non effettua chiamate o SMS automatici e non richiede permessi aggiuntivi:
   l'SOS genera una notifica prioritaria ai genitori, mentre il contatto viene
   aperto nel dialer del telefono solo su richiesta esplicita del figlio.
