@@ -2448,7 +2448,7 @@ def chat_conversation_public(db: Session, conv: ChatConversation, part: ChatPart
         })
     last = db.execute(
         select(ChatMessage).where(ChatMessage.conversation_id == conv.id)
-        .order_by(ChatMessage.id.desc())
+        .order_by(ChatMessage.id.desc()).limit(1)
     ).scalar_one_or_none()
     unread = db.execute(
         select(func.count(ChatMessage.id)).where(
@@ -2979,7 +2979,7 @@ def admin_chat_conversations(db: Session = Depends(get_db), auth: Auth = Depends
         user_ids = [p.user_id for p in parts]
         last = db.execute(
             select(ChatMessage.id).where(ChatMessage.conversation_id == conv.id)
-            .order_by(ChatMessage.id.desc())
+            .order_by(ChatMessage.id.desc()).limit(1)
         ).scalar_one_or_none()
         out.append({
             "id": conv.id, "kind": conv.kind, "name": conv.name or "", "active": conv.active,
