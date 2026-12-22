@@ -37,20 +37,24 @@ class AdminSafetyActivity : BaseNavActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!requireLogin()) return
+        fun mapTab(tab: Int) = startActivity(Intent(this, LocationTrackingActivity::class.java).putExtra("tab", tab))
         val items = listOf(
-            HubItem("GPS in tempo reale", true) { startActivity(Intent(this, LocationSharingActivity::class.java)) },
-            HubItem("Storico posizioni", true) { startActivity(Intent(this, LocationHistoryActivity::class.java)) },
+            HubItem("GPS in tempo reale", true) { mapTab(0) },
+            HubItem("Storico posizioni", true) { mapTab(2) },
             HubItem("Dispositivo e stato", true) { startActivity(Intent(this, DeviceStatusActivity::class.java)) },
             HubItem("Registro eventi", true) { startActivity(Intent(this, AppLogActivity::class.java)) },
             HubItem("Sessioni audio/video autorizzate", true) { startActivity(Intent(this, CallRequestActivity::class.java)) },
             HubItem("Messaggi e gruppi familiari", true) { startActivity(Intent(this, ChatAdminActivity::class.java)) },
-            HubItem("Check-in", false),
-            HubItem("SOS", false),
-            HubItem("Contatti emergenza", false),
-            HubItem("Luoghi preferiti", false),
-            HubItem("Geofencing", false),
-            HubItem("Zone sicure", false),
-            HubItem("Dispositivo smarrito", false)
+            HubItem("Luoghi preferiti", true) { mapTab(3) },
+            HubItem("Geofencing", true) { mapTab(3) },
+            HubItem("Zone sicure", true) { mapTab(3) },
+            HubItem("Dispositivo smarrito", true) { startActivity(Intent(this, LostDeviceActivity::class.java)) },
+            HubItem("Controllo digitale", true) { startActivity(Intent(this, DigitalWellbeingActivity::class.java)) },
+            HubItem("Regole familiari", true) { startActivity(Intent(this, ParentalControlActivity::class.java)) },
+            HubItem("Privacy e autorizzazioni", true) { startActivity(Intent(this, AdminPrivacyActivity::class.java)) },
+            HubItem("Check-in", true) { startActivity(Intent(this, AdminSafetyAlertsActivity::class.java).putExtra("tab", "checkin")) },
+            HubItem("SOS", true) { startActivity(Intent(this, AdminSafetyAlertsActivity::class.java).putExtra("tab", "sos")) },
+            HubItem("Contatti emergenza", true) { startActivity(Intent(this, AdminEmergencyContactsActivity::class.java)) }
         )
         setContentView(UiKit.scroll(this, buildHub(this, "Sicurezza (Admin)", "🛡️", "Funzionalità di sicurezza del genitore.", items)))
     }
@@ -70,7 +74,7 @@ class AdminBankActivity : BaseNavActivity() {
             HubItem("Recompense pubblicitarie", true) { startActivity(Intent(this, CommercialActivity::class.java)) },
             HubItem("Accrediti e addebiti", true) { startActivity(Intent(this, MovementsActivity::class.java)) },
             HubItem("Configurazione MVC", true) { startActivity(Intent(this, SettingsActivity::class.java)) },
-            HubItem("Obiettivi risparmio", false),
+            HubItem("Obiettivi risparmio", true) { startActivity(Intent(this, GoalsActivity::class.java)) },
             HubItem("Paghette automatiche", false)
         )
         setContentView(UiKit.scroll(this, buildHub(this, "Bank (Admin)", "🏦", "Funzionalità di gestione del denaro.", items)))
@@ -88,9 +92,9 @@ class KidsSafetyActivity : BaseNavActivity() {
             HubItem("Stato dispositivo", true) { startActivity(Intent(this, DeviceStatusActivity::class.java)) },
             HubItem("Sessioni audio/video attive", true) { startActivity(Intent(this, CallRequestActivity::class.java)) },
             HubItem("Registro consensi e sessioni", true) { startActivity(Intent(this, CallConsentActivity::class.java)) },
-            HubItem("Check-in", false),
-            HubItem("SOS", false),
-            HubItem("Contatti emergenza", false)
+            HubItem("Check-in", true) { startActivity(Intent(this, KidsSafetyCheckActivity::class.java).putExtra("tab", "checkin")) },
+            HubItem("SOS", true) { startActivity(Intent(this, KidsSafetyCheckActivity::class.java).putExtra("tab", "sos")) },
+            HubItem("Contatti emergenza", true) { startActivity(Intent(this, KidsSafetyCheckActivity::class.java).putExtra("tab", "contacts")) }
         )
         setContentView(UiKit.scroll(this, buildHub(this, "Sicurezza (Kids)", "🛡️", "Sicurezza del figlio.", items)))
     }
@@ -109,7 +113,7 @@ class KidsProfileActivity : BaseNavActivity() {
             HubItem("Impostazioni", true) { startActivity(Intent(this, SettingsActivity::class.java)) },
             HubItem("Dispositivi", true) { startActivity(Intent(this, DeviceStatusActivity::class.java)) },
             HubItem("Assistenza", true) { startActivity(Intent(this, HelpActivity::class.java)) },
-            HubItem("Risultati / Statistiche", false)
+            HubItem("Risultati e movimenti", true) { startActivity(Intent(this, MovementsActivity::class.java)) }
         )
         setContentView(UiKit.scroll(this, buildHub(this, "Profilo (Kids)", "👤", "Il profilo del figlio.", items)))
     }
@@ -130,18 +134,18 @@ class ChildProfileActivity : BaseNavActivity() {
         val status = TextView(this).apply { setTextColor(Color.parseColor(UiKit.TEXT_DIM)); textSize = 12f }
         list.addView(status)
         val items = listOf(
-            HubItem("Informazioni personali", true) { /* vedi righe info */ },
+            HubItem("Informazioni personali", true) { startActivity(Intent(this, FamilyActivity::class.java)) },
             HubItem("Stato dispositivo", true) { startActivity(Intent(this, DeviceStatusActivity::class.java)) },
-            HubItem("GPS", true) { startActivity(Intent(this, LocationSharingActivity::class.java)) },
+            HubItem("GPS", true) { startActivity(Intent(this, LocationTrackingActivity::class.java).putExtra("tab", 0)) },
             HubItem("Sicurezza", true) { startActivity(Intent(this, KidsSafetyActivity::class.java)) },
-            HubItem("Controllo digitale", true) { startActivity(Intent(this, DeviceStatusActivity::class.java)) },
+            HubItem("Controllo digitale", true) { startActivity(Intent(this, DigitalWellbeingActivity::class.java)) },
             HubItem("Comunicazioni", true) { startActivity(Intent(this, CallRequestActivity::class.java)) },
             HubItem("Chat familiare", true) { startActivity(Intent(this, ChatActivity::class.java)) },
             HubItem("Attività", true) { startActivity(Intent(this, ActivitiesActivity::class.java)) },
             HubItem("Portafoglio", true) { startActivity(Intent(this, AccountsActivity::class.java)) },
-            HubItem("Report", false),
-            HubItem("Autorizzazioni", true) { startActivity(Intent(this, SettingsActivity::class.java)) },
-            HubItem("Regole individuali", false)
+            HubItem("Autorizzazioni", true) { startActivity(Intent(this, AdminPrivacyActivity::class.java)) },
+            HubItem("Regole individuali", true) { startActivity(Intent(this, ParentalControlActivity::class.java).putExtra("child_id", childId)) },
+            HubItem("Report", false)
         )
         thread {
             val r = ApiClient.get(this, "/family/members")
@@ -172,7 +176,7 @@ class ChildProfileActivity : BaseNavActivity() {
                     }
                     list.addView(row)
                 }
-                status.text = "Caricamento..."
+                status.text = ""
             }
         }
         setContentView(UiKit.scroll(this, list))

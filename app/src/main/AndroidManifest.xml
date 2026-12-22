@@ -74,6 +74,11 @@
         <activity android:name=".AppLogActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".AdminSafetyActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".AdminBankActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".LostDeviceActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".AdminPrivacyActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".AdminSafetyAlertsActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".AdminEmergencyContactsActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".KidsSafetyCheckActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".KidsSafetyActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".KidsProfileActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".ChildProfileActivity" android:exported="false" android:screenOrientation="portrait" />

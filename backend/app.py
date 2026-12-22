@@ -359,6 +359,59 @@ class LocationSharingState(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
+class EmergencyContact(Base):
+    """Contatto emergenza configurato dal genitore (NULL child_id = tutta la famiglia)."""
+    __tablename__ = "emergency_contacts"
+    __table_args__ = (Index("ix_emergency_contact_family_child", "family_id", "child_id"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=True, index=True)
+    name = Column(String(120), nullable=False)
+    phone = Column(String(40), nullable=False)
+    relation = Column(String(80), default="", nullable=False)
+    notes = Column(String(300), default="", nullable=False)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class SafetyCheckIn(Base):
+    """Check-in 'sono al sicuro' del figlio; la posizione è allegata solo se già condivisa."""
+    __tablename__ = "safety_check_ins"
+    __table_args__ = (Index("ix_checkin_family_child_created", "family_id", "child_id", "created_at"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    message = Column(String(300), default="", nullable=False)
+    lat = Column(String(24), nullable=True)
+    lon = Column(String(24), nullable=True)
+    location_at = Column(DateTime, nullable=True)
+    status = Column(String(16), default="ok", nullable=False)  # ok|acknowledged
+    acknowledged_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    acknowledged_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class SosAlert(Base):
+    """Allarme SOS del figlio, con presa in carico e chiusura da parte del genitore."""
+    __tablename__ = "sos_alerts"
+    __table_args__ = (Index("ix_sos_family_child_created", "family_id", "child_id", "created_at"),)
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    message = Column(String(300), default="", nullable=False)
+    lat = Column(String(24), nullable=True)
+    lon = Column(String(24), nullable=True)
+    location_at = Column(DateTime, nullable=True)
+    status = Column(String(16), default="active", nullable=False)  # active|acknowledged|resolved
+    acknowledged_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    acknowledged_at = Column(DateTime, nullable=True)
+    resolved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    resolved_at = Column(DateTime, nullable=True)
+    resolution_note = Column(String(300), default="", nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class UsageStat(Base):
     __tablename__ = "usage_stats"
     id = Column(Integer, primary_key=True)
@@ -545,6 +598,10 @@ def _migrate():
         "CREATE UNIQUE INDEX IF NOT EXISTS ux_users_affiliate_code ON users (affiliate_code)",
         "CREATE INDEX IF NOT EXISTS ix_chat_msg_family_created ON chat_messages (family_id, created_at)",
         "CREATE INDEX IF NOT EXISTS ix_chat_recipient ON chat_participants (family_id, user_id)",
+        # Sicurezza: contatti emergenza, check-in e SOS (tabelle create da create_all).
+        "CREATE INDEX IF NOT EXISTS ix_emergency_contact_family_child ON emergency_contacts (family_id, child_id)",
+        "CREATE INDEX IF NOT EXISTS ix_checkin_family_child_created ON safety_check_ins (family_id, child_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS ix_sos_family_child_created ON sos_alerts (family_id, child_id, created_at)",
     ]
     with engine.begin() as conn:
         for stmt in stmts:
@@ -1083,6 +1140,25 @@ class RuleIn(BaseModel):
     bedtime_start: str | None = None
     bedtime_end: str | None = None
     notes: str = ""
+
+
+class EmergencyContactIn(BaseModel):
+    name: str
+    phone: str
+    relation: str = ""
+    notes: str = ""
+    child_id: int | None = None  # NULL = visibile a tutta la famiglia
+
+
+class SafetySignalIn(BaseModel):
+    child_id: int
+    message: str = ""
+    include_location: bool = True
+
+
+class SosUpdateIn(BaseModel):
+    action: str  # acknowledge|resolve
+    note: str = ""
 
 
 # ───────────────────────── Endpoint base ─────────────────────────
@@ -3605,6 +3681,323 @@ def set_retention(days: int, db: Session = Depends(get_db), auth: Auth = Depends
     audit(db, auth, "gps.retention.update", "", {"days": days, "removed": removed})
     db.commit()
     return {"ok": True, "days": settings["location_retention_days"], "removed": removed}
+
+
+# ───────────────────────── Sicurezza: contatti, check-in, SOS ─────────────────────────
+
+def _safety_iso(dt: datetime | None) -> str | None:
+    return dt.isoformat() + "Z" if dt else None
+
+
+def _cleanup_safety_data(db: Session, family_id: int) -> None:
+    """Allinea la conservazione di check-in e SOS alla retention locazione configurata."""
+    cutoff = datetime.utcnow() - timedelta(days=_retention_days(db, family_id))
+    for model in (SafetyCheckIn, SosAlert):
+        rows = db.execute(select(model.id).where(model.family_id == family_id, model.created_at < cutoff)).scalars().all()
+        if rows:
+            db.execute(model.__table__.delete().where(model.id.in_(rows)))
+
+
+def _validate_contact_phone(phone: str) -> str:
+    value = re.sub(r"\s+", " ", (phone or "").strip())[:40]
+    if len(re.sub(r"\D", "", value)) < 3 or re.search(r"[^\d+\-()/. ]", value):
+        raise HTTPException(400, "Numero di telefono non valido")
+    return value
+
+
+def _safety_scope(db: Session, auth: Auth, child_id: int | None) -> list[int]:
+    ids = visible_child_ids(db, auth)
+    if not ids:
+        raise HTTPException(403, "Nessun profilo figlio associato")
+    if child_id is None:
+        return ids
+    if child_id not in ids:
+        raise HTTPException(403, "Non autorizzato per questo figlio")
+    return [child_id]
+
+
+def _safety_location(db: Session, family_id: int, child: Child, include: bool) -> tuple[str | None, str | None, datetime | None]:
+    """Allega l'ultima posizione solo se la condivisione GPS è attiva e il dato è recente."""
+    if not include:
+        return None, None, None
+    state = _state_for(db, child.id)
+    if not state or not state.enabled:
+        return None, None, None
+    ping = db.execute(
+        select(LocationPing).where(LocationPing.family_id == family_id, LocationPing.child_id == child.id)
+        .order_by(LocationPing.created_at.desc()).limit(1)
+    ).scalar_one_or_none()
+    if not ping:
+        return None, None, None
+    at = ping.recorded_at or ping.created_at
+    if (datetime.utcnow() - ping.created_at).total_seconds() > 1800:
+        return None, None, None
+    return ping.lat, ping.lon, at
+
+
+def _contact_public(c: EmergencyContact, names: dict[int, str]) -> dict:
+    return {
+        "id": c.id, "child_id": c.child_id,
+        "child_name": names.get(c.child_id, "") if c.child_id else "",
+        "scope": "child" if c.child_id else "family",
+        "name": c.name, "phone": c.phone, "relation": c.relation, "notes": c.notes,
+        "created_at": _safety_iso(c.created_at), "updated_at": _safety_iso(c.updated_at),
+    }
+
+
+def _checkin_public(c: SafetyCheckIn, names: dict[int, str]) -> dict:
+    return {
+        "id": c.id, "child_id": c.child_id, "child_name": names.get(c.child_id, "Figlio"),
+        "message": c.message, "status": c.status,
+        "location": {"lat": c.lat, "lon": c.lon, "at": _safety_iso(c.location_at)}
+                    if c.lat and c.lon else None,
+        "acknowledged_at": _safety_iso(c.acknowledged_at),
+        "created_at": _safety_iso(c.created_at),
+    }
+
+
+def _sos_public(s: SosAlert, names: dict[int, str]) -> dict:
+    return {
+        "id": s.id, "child_id": s.child_id, "child_name": names.get(s.child_id, "Figlio"),
+        "message": s.message, "status": s.status,
+        "location": {"lat": s.lat, "lon": s.lon, "at": _safety_iso(s.location_at)}
+                    if s.lat and s.lon else None,
+        "acknowledged_at": _safety_iso(s.acknowledged_at),
+        "resolved_at": _safety_iso(s.resolved_at), "resolution_note": s.resolution_note,
+        "created_at": _safety_iso(s.created_at),
+    }
+
+
+def _child_names(db: Session, family_id: int) -> dict[int, str]:
+    return {r[0]: r[1] for r in db.execute(select(Child.id, Child.name).where(Child.family_id == family_id)).all()}
+
+
+def _notify_safety_admins(db: Session, family_id: int, title: str, body: str,
+                          kind: str, data_extra: dict):
+    admins = db.execute(
+        select(User.id).where(User.family_id == family_id, User.role == "admin", User.active.is_(True))
+    ).scalars().all()
+    for uid in admins:
+        notify(db, uid, title, body, family_id, kind=kind, data_extra=data_extra)
+
+
+@app.get("/safety/contacts")
+def list_emergency_contacts(child_id: int | None = None, db: Session = Depends(get_db),
+                            auth: Auth = Depends(current_auth)):
+    ids = _safety_scope(db, auth, child_id)
+    stmt = select(EmergencyContact).where(
+        EmergencyContact.family_id == auth.family_id,
+        or_(EmergencyContact.child_id.is_(None), EmergencyContact.child_id.in_(ids)),
+    )
+    if child_id is not None:
+        stmt = stmt.where(or_(EmergencyContact.child_id.is_(None), EmergencyContact.child_id == child_id))
+    rows = db.execute(stmt.order_by(EmergencyContact.child_id, EmergencyContact.name)).scalars().all()
+    names = _child_names(db, auth.family_id)
+    return [_contact_public(c, names) for c in rows]
+
+
+@app.post("/safety/contacts", status_code=201)
+def create_emergency_contact(payload: EmergencyContactIn, db: Session = Depends(get_db),
+                             auth: Auth = Depends(admin_only)):
+    name = (payload.name or "").strip()[:120]
+    if not name:
+        raise HTTPException(400, "Nome obbligatorio")
+    phone = _validate_contact_phone(payload.phone)
+    if payload.child_id is not None:
+        child_in_family(db, auth.family_id, payload.child_id)
+    c = EmergencyContact(
+        family_id=auth.family_id, child_id=payload.child_id, name=name, phone=phone,
+        relation=(payload.relation or "").strip()[:80], notes=(payload.notes or "").strip()[:300],
+        created_by=auth.user_id,
+    )
+    db.add(c); db.flush()
+    audit(db, auth, "safety.contact.create", str(c.id), {"child_id": c.child_id, "name": name})
+    db.commit()
+    return _contact_public(c, _child_names(db, auth.family_id))
+
+
+@app.patch("/safety/contacts/{contact_id}")
+def update_emergency_contact(contact_id: int, payload: EmergencyContactIn, db: Session = Depends(get_db),
+                             auth: Auth = Depends(admin_only)):
+    c = db.execute(select(EmergencyContact).where(EmergencyContact.id == contact_id,
+                                                  EmergencyContact.family_id == auth.family_id)).scalar_one_or_none()
+    if c is None:
+        raise HTTPException(404, "Contatto non trovato")
+    name = (payload.name or "").strip()[:120]
+    if not name:
+        raise HTTPException(400, "Nome obbligatorio")
+    if payload.child_id is not None:
+        child_in_family(db, auth.family_id, payload.child_id)
+    c.name = name
+    c.phone = _validate_contact_phone(payload.phone)
+    c.relation = (payload.relation or "").strip()[:80]
+    c.notes = (payload.notes or "").strip()[:300]
+    c.child_id = payload.child_id
+    audit(db, auth, "safety.contact.update", str(c.id), {"child_id": c.child_id, "name": name})
+    db.commit()
+    return _contact_public(c, _child_names(db, auth.family_id))
+
+
+@app.delete("/safety/contacts/{contact_id}")
+def delete_emergency_contact(contact_id: int, db: Session = Depends(get_db),
+                             auth: Auth = Depends(admin_only)):
+    c = db.execute(select(EmergencyContact).where(EmergencyContact.id == contact_id,
+                                                  EmergencyContact.family_id == auth.family_id)).scalar_one_or_none()
+    if c is None:
+        raise HTTPException(404, "Contatto non trovato")
+    db.delete(c)
+    audit(db, auth, "safety.contact.delete", str(contact_id), {"name": c.name})
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/safety/check-in", status_code=201)
+def send_check_in(payload: SafetySignalIn, db: Session = Depends(get_db),
+                  auth: Auth = Depends(current_auth)):
+    if auth.is_admin:
+        raise HTTPException(403, "Solo il dispositivo User può inviare un check-in")
+    child = child_in_family(db, auth.family_id, payload.child_id)
+    if child.user_id != auth.user_id:
+        raise HTTPException(403, "Puoi inviare check-in solo per il tuo profilo")
+    lat, lon, at = _safety_location(db, auth.family_id, child, payload.include_location)
+    msg = (payload.message or "").strip()[:300]
+    row = SafetyCheckIn(family_id=auth.family_id, child_id=child.id, message=msg,
+                        lat=lat, lon=lon, location_at=at)
+    db.add(row); db.flush()
+    body = ("Sono al sicuro" + (f" — {msg}" if msg else ""))
+    _notify_safety_admins(db, auth.family_id, f"Check-in di {child.name}", body, "checkin",
+                          {"checkin_id": row.id, "child_id": child.id, "child_name": child.name})
+    audit(db, auth, "safety.checkin", str(row.id),
+          {"child_id": child.id, "location": bool(lat and lon)})
+    _cleanup_safety_data(db, auth.family_id)
+    db.commit()
+    out = _checkin_public(row, _child_names(db, auth.family_id))
+    out["location_included"] = bool(lat and lon)
+    return out
+
+
+@app.get("/safety/check-ins")
+def list_check_ins(child_id: int | None = None, limit: int = 50, db: Session = Depends(get_db),
+                   auth: Auth = Depends(current_auth)):
+    ids = _safety_scope(db, auth, child_id)
+    _cleanup_safety_data(db, auth.family_id)
+    db.commit()
+    rows = db.execute(
+        select(SafetyCheckIn).where(SafetyCheckIn.family_id == auth.family_id, SafetyCheckIn.child_id.in_(ids))
+        .order_by(SafetyCheckIn.created_at.desc()).limit(min(max(limit, 1), 200))
+    ).scalars().all()
+    names = _child_names(db, auth.family_id)
+    return [_checkin_public(c, names) for c in rows]
+
+
+@app.patch("/safety/check-ins/{checkin_id}/ack")
+def ack_check_in(checkin_id: int, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    row = db.execute(select(SafetyCheckIn).where(SafetyCheckIn.id == checkin_id,
+                                                 SafetyCheckIn.family_id == auth.family_id)).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(404, "Check-in non trovato")
+    if row.status != "acknowledged":
+        row.status = "acknowledged"
+        row.acknowledged_by = auth.user_id
+        row.acknowledged_at = datetime.utcnow()
+        audit(db, auth, "safety.checkin.ack", str(row.id), {"child_id": row.child_id})
+        db.commit()
+    return _checkin_public(row, _child_names(db, auth.family_id))
+
+
+@app.post("/safety/sos", status_code=201)
+def trigger_sos(payload: SafetySignalIn, db: Session = Depends(get_db),
+                auth: Auth = Depends(current_auth)):
+    if auth.is_admin:
+        raise HTTPException(403, "Solo il dispositivo User può inviare un SOS")
+    child = child_in_family(db, auth.family_id, payload.child_id)
+    if child.user_id != auth.user_id:
+        raise HTTPException(403, "Puoi inviare SOS solo per il tuo profilo")
+    active = db.execute(select(SosAlert.id).where(
+        SosAlert.family_id == auth.family_id, SosAlert.child_id == child.id, SosAlert.status == "active"
+    )).scalar_one_or_none()
+    if active:
+        raise HTTPException(409, "Esiste già un allarme SOS attivo per questo figlio")
+    last = db.execute(select(SosAlert.created_at).where(
+        SosAlert.family_id == auth.family_id, SosAlert.child_id == child.id
+    ).order_by(SosAlert.created_at.desc()).limit(1)).scalar_one_or_none()
+    if last and (datetime.utcnow() - last).total_seconds() < 60:
+        raise HTTPException(429, "Attendi un minuto prima di inviare un nuovo SOS")
+    lat, lon, at = _safety_location(db, auth.family_id, child, payload.include_location)
+    msg = (payload.message or "").strip()[:300]
+    row = SosAlert(family_id=auth.family_id, child_id=child.id, message=msg,
+                   lat=lat, lon=lon, location_at=at)
+    db.add(row); db.flush()
+    body = ("Richiesta di aiuto" + (f" — {msg}" if msg else ""))
+    if lat and lon:
+        body += f" · ultima posizione: {lat}, {lon}"
+    _notify_safety_admins(db, auth.family_id, f"🚨 SOS di {child.name}", body, "sos_alert",
+                          {"sos_id": row.id, "sos_status": "active", "child_id": child.id, "child_name": child.name})
+    if child.user_id:
+        notify(db, child.user_id, "SOS inviato", "I genitori sono stati avvisati. Resta al sicuro.",
+               auth.family_id, kind="sos_status",
+               data_extra={"sos_id": row.id, "sos_status": "active", "child_id": child.id})
+    audit(db, auth, "safety.sos.trigger", str(row.id),
+          {"child_id": child.id, "location": bool(lat and lon)})
+    _cleanup_safety_data(db, auth.family_id)
+    db.commit()
+    out = _sos_public(row, _child_names(db, auth.family_id))
+    out["location_included"] = bool(lat and lon)
+    return out
+
+
+@app.get("/safety/sos")
+def list_sos(child_id: int | None = None, status: str | None = None, limit: int = 50,
+             db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    ids = _safety_scope(db, auth, child_id)
+    _cleanup_safety_data(db, auth.family_id)
+    db.commit()
+    stmt = select(SosAlert).where(SosAlert.family_id == auth.family_id, SosAlert.child_id.in_(ids))
+    if status in ("active", "acknowledged", "resolved"):
+        stmt = stmt.where(SosAlert.status == status)
+    rows = db.execute(stmt.order_by(SosAlert.created_at.desc()).limit(min(max(limit, 1), 200))).scalars().all()
+    names = _child_names(db, auth.family_id)
+    return [_sos_public(s, names) for s in rows]
+
+
+@app.patch("/safety/sos/{sos_id}")
+def update_sos(sos_id: int, payload: SosUpdateIn, db: Session = Depends(get_db),
+               auth: Auth = Depends(admin_only)):
+    row = db.execute(select(SosAlert).where(SosAlert.id == sos_id,
+                                            SosAlert.family_id == auth.family_id)).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(404, "Allarme SOS non trovato")
+    now = datetime.utcnow()
+    if payload.action == "acknowledge":
+        if row.status == "active":
+            row.status = "acknowledged"
+            row.acknowledged_by = auth.user_id
+            row.acknowledged_at = now
+            audit(db, auth, "safety.sos.ack", str(row.id), {"child_id": row.child_id})
+        new_status = "acknowledged"
+        title = "SOS preso in carico"
+        body = "Un genitore ha preso in carico il tuo allarme."
+    elif payload.action == "resolve":
+        if row.status != "resolved":
+            row.status = "resolved"
+            if not row.acknowledged_at:
+                row.acknowledged_by = auth.user_id
+                row.acknowledged_at = now
+            row.resolved_by = auth.user_id
+            row.resolved_at = now
+            row.resolution_note = (payload.note or "").strip()[:300]
+            audit(db, auth, "safety.sos.resolve", str(row.id), {"child_id": row.child_id})
+        new_status = "resolved"
+        title = "SOS risolto"
+        body = "Il tuo allarme SOS è stato chiuso dal genitore."
+    else:
+        raise HTTPException(400, "Azione non valida")
+    child = db.get(Child, row.child_id)
+    if child and child.user_id:
+        notify(db, child.user_id, title, body, auth.family_id, kind="sos_status",
+               data_extra={"sos_id": row.id, "sos_status": new_status, "child_id": row.child_id})
+    db.commit()
+    return _sos_public(row, _child_names(db, auth.family_id))
 
 
 @app.post("/usage")

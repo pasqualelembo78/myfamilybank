@@ -208,88 +208,104 @@ open class BaseNavActivity : AppCompatActivity() {
         @Suppress("DEPRECATION") overridePendingTransition(0, 0)
     }
 
+    private fun open(target: Class<*>, vararg extras: Pair<String, Any>) {
+        val intent = Intent(this, target)
+        for ((key, value) in extras) {
+            when (value) {
+                is Int -> intent.putExtra(key, value)
+                is String -> intent.putExtra(key, value)
+                is Boolean -> intent.putExtra(key, value)
+            }
+        }
+        startActivity(intent)
+    }
+
     // Menu ALTRO (solo admin): 7 categorie ordinate.
     private fun showAltroMenu() {
+        val wb = DigitalWellbeingActivity::class.java
+        val approvals = ApprovalsActivity::class.java
+        val calls = CallRequestActivity::class.java
+        val map = LocationTrackingActivity::class.java
         val categories: List<Pair<String, List<Pair<String, (() -> Unit)?>>>> = listOf(
             "CONTROLLO DIGITALE" to listOf(
-                "App installate" to { startActivity(Intent(this, DeviceStatusActivity::class.java)) },
-                "Tempo schermo" to { startActivity(Intent(this, DigitalWellbeingActivity::class.java)) },
-                "Limiti giornalieri" to { startActivity(Intent(this, SettingsActivity::class.java)) },
-                "Programmazione orari" to null,
-                "Modalità scuola" to null,
-                "Modalità sonno" to null,
-                "Modalità vacanza" to null,
-                "App consentite e bloccate" to null,
-                "Richieste di autorizzazione" to null,
+                "App installate" to { open(wb) },
+                "Tempo schermo" to { open(wb) },
+                "Limiti giornalieri" to { open(wb) },
+                "Programmazione orari" to { open(wb) },
+                "Modalità scuola" to { open(wb, "mode" to "study") },
+                "Modalità sonno" to { open(wb, "mode" to "night") },
+                "Modalità vacanza" to { open(wb, "mode" to "free") },
+                "App consentite e bloccate" to { open(wb) },
+                "Richieste di autorizzazione" to { open(approvals) },
                 "Protezione navigazione" to null
             ),
             "COMUNICAZIONI" to listOf(
-                "Chat familiare" to { startActivity(Intent(this, ChatActivity::class.java)) },
+                "Chat familiare" to { open(ChatActivity::class.java) },
                 "Gestione messaggi" to {
                     val target = if (SessionManager.isAdmin()) ChatAdminActivity::class.java else ChatActivity::class.java
-                    startActivity(Intent(this, target))
+                    open(target)
                 },
-                "Chiamate audio" to { startActivity(Intent(this, CallRequestActivity::class.java)) },
-                "Videochiamate" to { startActivity(Intent(this, CallRequestActivity::class.java)) },
+                "Chiamate audio" to { open(calls, "call_type" to "audio") },
+                "Videochiamate" to { open(calls, "call_type" to "video") },
                 "Richieste di contatto" to null,
-                "Cronologia" to null,
-                "Comunicazioni familiari" to { startActivity(Intent(this, FamilyActivity::class.java)) },
-                "Ascolto ambientale autorizzato" to { startActivity(Intent(this, CallRequestActivity::class.java)) },
-                "Registro consensi e sessioni" to { startActivity(Intent(this, CallRequestActivity::class.java)) }
+                "Cronologia" to { open(calls) },
+                "Comunicazioni familiari" to { open(FamilyActivity::class.java) },
+                "Ascolto ambientale autorizzato" to { open(calls, "call_type" to "ambient") },
+                "Registro consensi e sessioni" to { open(AdminPrivacyActivity::class.java) }
             ),
             "ATTIVITÀ E RICOMPENSE" to listOf(
-                "Creazione attività" to { startActivity(Intent(this, ActivitiesActivity::class.java)) },
-                "Attività ricorrenti" to null,
-                "Assegnazione figli" to { startActivity(Intent(this, ActivitiesActivity::class.java)) },
+                "Creazione attività" to { open(ActivitiesActivity::class.java) },
+                "Attività ricorrenti" to { open(ActivitiesActivity::class.java) },
+                "Assegnazione figli" to { open(ActivitiesActivity::class.java) },
                 "Scadenze" to null,
-                "Approvazioni" to { startActivity(Intent(this, ApprovalsActivity::class.java)) },
+                "Approvazioni" to { open(approvals) },
                 "Rifiuti motivati" to null,
-                "Premi MVC" to { startActivity(Intent(this, RewardsActivity::class.java)) },
+                "Premi MVC" to { open(RewardsActivity::class.java) },
                 "Classifiche" to null,
-                "Storico" to { startActivity(Intent(this, MovementsActivity::class.java)) }
+                "Storico" to { open(MovementsActivity::class.java) }
             ),
             "REGOLE FAMILIARI" to listOf(
-                "Regole generali" to null,
-                "Regole individuali" to null,
-                "Orari" to null,
-                "Limiti" to null,
-                "Autorizzioni" to null,
-                "Regole applicazioni" to null,
-                "Zone e uscite" to null,
-                "Eccezioni" to null
+                "Regole generali" to { open(ParentalControlActivity::class.java) },
+                "Regole individuali" to { open(ParentalControlActivity::class.java) },
+                "Orari" to { open(wb) },
+                "Limiti" to { open(SettingsActivity::class.java) },
+                "Autorizzazioni" to { open(AdminPrivacyActivity::class.java) },
+                "Regole applicazioni" to { open(wb) },
+                "Zone e uscite" to { open(map, "tab" to 3) },
+                "Eccezioni" to { open(wb) }
             ),
             "REPORT E INTELLIGENCE" to listOf(
                 "Report giornaliero" to null,
                 "Report settimanale" to null,
                 "Report mensile" to null,
-                "Tempo schermo" to { startActivity(Intent(this, DigitalWellbeingActivity::class.java)) },
-                "Utilizzo applicazioni" to { startActivity(Intent(this, DigitalWellbeingActivity::class.java)) },
-                "Andamento MVC" to { startActivity(Intent(this, MvcInfoActivity::class.java)) },
-                "Attività completate" to { startActivity(Intent(this, ActivitiesActivity::class.java)) },
-                "Eventi sicurezza" to { startActivity(Intent(this, AppLogActivity::class.java)) },
+                "Tempo schermo" to { open(wb) },
+                "Utilizzo applicazioni" to { open(wb) },
+                "Andamento MVC" to { open(MvcInfoActivity::class.java) },
+                "Attività completate" to { open(approvals) },
+                "Eventi sicurezza" to { open(AppLogActivity::class.java) },
                 "Suggerimenti intelligenti" to null,
                 "Esportazione" to null
             ),
             "NOTIFICHE" to listOf(
-                "Richieste figli" to { startActivity(Intent(this, ApprovalsActivity::class.java)) },
-                "Avvisi GPS" to { startActivity(Intent(this, LocationSharingActivity::class.java)) },
-                "Sicurezza" to { startActivity(Intent(this, AppLogActivity::class.java)) },
-                "Richieste autorizzazione" to null,
-                "Attività da approvare" to { startActivity(Intent(this, ApprovalsActivity::class.java)) },
-                "Notifiche finanziarie" to null,
-                "Storico e preferenze" to { startActivity(Intent(this, AppLogActivity::class.java)) }
+                "Richieste figli" to { open(approvals) },
+                "Avvisi GPS" to { open(map, "tab" to 4) },
+                "Sicurezza" to { open(AppLogActivity::class.java) },
+                "Richieste autorizzazione" to { open(approvals) },
+                "Attività da approvare" to { open(approvals) },
+                "Notifiche finanziarie" to { open(SettingsActivity::class.java, "tab" to "notifications") },
+                "Storico e preferenze" to { open(AppLogActivity::class.java) }
             ),
             "IMPOSTAZIONI" to listOf(
-                "Account" to null,
-                "Sicurezza e PIN" to { startActivity(Intent(this, SettingsActivity::class.java)) },
-                "Dispositivi" to { startActivity(Intent(this, DeviceStatusActivity::class.java)) },
-                "Privacy" to null,
-                "Registro audio e ambiente" to { startActivity(Intent(this, CallRequestActivity::class.java)) },
-                "Abbonamento" to null,
-                "Affiliazione" to { startActivity(Intent(this, AffiliationActivity::class.java)) },
+                "Account" to { open(SettingsActivity::class.java) },
+                "Sicurezza e PIN" to { open(SettingsActivity::class.java) },
+                "Dispositivi" to { open(DeviceStatusActivity::class.java) },
+                "Privacy" to { open(AdminPrivacyActivity::class.java) },
+                "Registro audio e ambiente" to { open(calls) },
+                "Abbonamento" to { open(CommercialActivity::class.java, "tab" to "premium") },
+                "Affiliazione" to { open(AffiliationActivity::class.java) },
                 "Pagamenti" to null,
-                "Assistenza" to { startActivity(Intent(this, HelpActivity::class.java)) },
-                "FAQ" to { startActivity(Intent(this, HelpActivity::class.java)) }
+                "Assistenza" to { open(HelpActivity::class.java) },
+                "FAQ" to { open(HelpActivity::class.java) }
             )
         )
         val labels = categories.map { it.first }

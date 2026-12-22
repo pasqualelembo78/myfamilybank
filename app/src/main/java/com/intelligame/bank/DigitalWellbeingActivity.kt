@@ -70,9 +70,23 @@ class DigitalWellbeingActivity : BaseNavActivity() {
         root.addView(UiKit.card(this, limitsBox!!))
 
         root.addView(UiKit.section(this, "Programmi (fasce orarie)"))
-        blockStartInput = EditText(this).apply { hint = "Inizio (HH:MM)"; setText("21:00") }
-        blockEndInput = EditText(this).apply { hint = "Fine (HH:MM)"; setText("07:00") }
-        blockModeInput = EditText(this).apply { hint = "Modo (study|night|free)"; setText("free") }
+        val presetMode = intent.getStringExtra("mode")?.lowercase()
+        blockStartInput = EditText(this).apply {
+            hint = "Inizio (HH:MM)"
+            setText(if (presetMode == "night") "21:00" else "08:00")
+        }
+        blockEndInput = EditText(this).apply {
+            hint = "Fine (HH:MM, stesso giorno)"
+            setText(when (presetMode) {
+                "study" -> "13:00"
+                "night" -> "23:59"
+                else -> "20:00"
+            })
+        }
+        blockModeInput = EditText(this).apply {
+            hint = "Modo (study|night|free)"
+            setText(presetMode ?: "free")
+        }
         root.addView(blockStartInput); root.addView(blockEndInput); root.addView(blockModeInput)
         root.addView(UiKit.button(this, "Aggiungi fascia", "#00897B") { addTimeBlock() })
         blocksBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -249,7 +263,10 @@ class DigitalWellbeingActivity : BaseNavActivity() {
         if (start.isNullOrBlank() || end.isNullOrBlank() || mode.isBlank()) { toast("Compila inizio, fine e modo"); return }
         val sm = _hhmm(start)
         val em = _hhmm(end)
-        if (sm == null || em == null || sm >= em || em > 1440) { toast("Intervallo non valido"); return }
+        if (sm == null || em == null || sm >= em || em > 1440) {
+            toast("Intervallo non valido: stesso giorno, con inizio prima della fine")
+            return
+        }
         doAsync({ ApiClient.postJson(this, "/admin/wb/time-blocks", JSONObject()
             .put("child_id", cid).put("start_minute", sm).put("end_minute", em).put("mode", mode)) }) { r ->
             toast(if (r.ok) "Fascia creata" else r.message())

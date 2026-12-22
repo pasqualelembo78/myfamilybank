@@ -53,10 +53,16 @@ object FcmHelper {
         val isLocation = kind == "geofence" || kind == "location_alert"
         val isWbBlock = kind == "wb_block"
         val isChat = kind == "chat_message"
+        val isSos = kind == "sos_alert" || kind == "sos_status"
+        val isCheckin = kind == "checkin"
         val conversationId = data["conversation_id"]?.toIntOrNull() ?: 0
         val messageId = data["message_id"]?.toIntOrNull() ?: 0
         val target = when {
             isCallStarted -> CallSessionActivity::class.java
+            isSos && SessionManager.isAdmin() -> AdminSafetyAlertsActivity::class.java
+            isSos -> KidsSafetyCheckActivity::class.java
+            isCheckin && SessionManager.isAdmin() -> AdminSafetyAlertsActivity::class.java
+            isCheckin -> KidsSafetyCheckActivity::class.java
             isCall && SessionManager.isAdmin() -> CallRequestActivity::class.java
             isCall -> DeviceStatusActivity::class.java
             isChat && conversationId > 0 -> ChatConversationActivity::class.java
@@ -67,27 +73,38 @@ object FcmHelper {
             else -> HomeActivity::class.java
         }
         val callId = data["call_id"]?.toIntOrNull() ?: 0
+        val sosId = data["sos_id"]?.toIntOrNull() ?: 0
+        val checkinId = data["checkin_id"]?.toIntOrNull() ?: 0
         val intent = Intent(context, target).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             if (callId > 0) putExtra("call_id", callId)
+            if (sosId > 0) putExtra("sos_id", sosId)
+            if (checkinId > 0) putExtra("checkin_id", checkinId)
             if (conversationId > 0) putExtra("conversation_id", conversationId)
+            data["child_id"]?.let { putExtra("child_id", it.toIntOrNull() ?: 0) }
             data["call_type"]?.let { putExtra("call_type", it) }
             data["call_status"]?.let { putExtra("call_status", it) }
+            data["sos_status"]?.let { putExtra("sos_status", it) }
+            if (isSos || isCheckin) putExtra("tab", if (isSos) "sos" else "checkin")
         }
         val flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
-        val fallbackId = if (isChat && messageId > 0) messageId else callId
+        val fallbackId = if (isChat && messageId > 0) messageId else if (sosId > 0) sosId else if (checkinId > 0) checkinId else callId
         val pending = android.app.PendingIntent.getActivity(context,
             data["notification_id"]?.toIntOrNull() ?: fallbackId, intent, flags)
         val notificationId = data["notification_id"]?.toIntOrNull()
             ?: if (fallbackId > 0) fallbackId else (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(if (isSos) android.R.drawable.ic_dialog_alert else android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
             .setContentText(body)
             .setAutoCancel(true)
             .setContentIntent(pending)
-            .setPriority(if (isCall || isChat) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
-            .setCategory(if (isCall) NotificationCompat.CATEGORY_CALL else NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(if (isCall || isChat || isSos || isCheckin) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(when {
+                isSos -> NotificationCompat.CATEGORY_ALARM
+                isCall -> NotificationCompat.CATEGORY_CALL
+                else -> NotificationCompat.CATEGORY_MESSAGE
+            })
             .build()
         try {
             NotificationManagerCompat.from(context).notify(notificationId, notification)

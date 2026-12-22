@@ -80,7 +80,8 @@ class SettingsActivity : BaseNavActivity() {
         })
         body.addView(urlCard)
 
-        body.addView(UiKit.section(this, "Notifiche"))
+        val notifAnchor = UiKit.section(this, "Notifiche")
+        body.addView(notifAnchor)
         val notifBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         body.addView(UiKit.card(this, notifBox))
         val refresh = UiKit.button(this, "Aggiorna notifiche") { loadNotifications(notifBox) }
@@ -153,7 +154,11 @@ class SettingsActivity : BaseNavActivity() {
             UiKit.row(this, "Modalità", if (SessionManager.isAdmin()) "Admin" else "User")
         ))
 
-        setContentView(UiKit.scroll(this, body))
+        val scroll = UiKit.scroll(this, body)
+        setContentView(scroll)
+        if (intent.getStringExtra("tab") == "notifications") {
+            scroll.post { scroll.smoothScrollTo(0, notifAnchor.top) }
+        }
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()

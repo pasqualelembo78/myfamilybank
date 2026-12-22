@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import org.json.JSONObject
 
 class CallRequestActivity : BaseNavActivity() {
@@ -27,7 +28,58 @@ class CallRequestActivity : BaseNavActivity() {
         root.addView(UiKit.button(this, "Aggiorna", "#455A64") { load() })
         setContentView(UiKit.scroll(this, root))
         load()
+        handleCallTypeExtra()
     }
+
+    /** Apre direttamente il flusso di avvio chiamata quando si arriva dalle voci "Chiamate audio/Video/Ascolto". */
+    private fun handleCallTypeExtra() {
+        val type = intent.getStringExtra("call_type") ?: return
+        if (type !in setOf("audio", "video", "ambient")) return
+        doAsync({ ApiClient.get(this, "/family/members") }) { r ->
+            if (!r.ok) { toast(r.message()); return@doAsync }
+            val arr = r.arr()
+            val candidates = (0 until arr.length()).map { arr.getJSONObject(it) }
+            val requested = intent.getIntExtra("child_id", 0)
+            val target = candidates.firstOrNull { it.optInt("id") == requested } ?: candidates.firstOrNull()
+            if (target == null) { toast("Nessun figlio associato"); return@doAsync }
+            if (candidates.size > 1 && requested == 0) {
+                android.app.AlertDialog.Builder(this).setTitle("Scegli il figlio")
+                    .setItems(candidates.map { it.optString("name", "Figlio") }.toTypedArray()) { _, i ->
+                        startCall(type, candidates[i])
+                    }.setNegativeButton("Annulla", null).show()
+            } else {
+                startCall(type, target)
+            }
+        }
+    }
+
+    private fun startCall(type: String, child: JSONObject) {
+        val cid = child.optInt("id")
+        doAsync({ ApiClient.get(this, "/calls/consent?child_id=$cid") }) { cr ->
+            val consent = if (cr.ok) cr.json() else JSONObject()
+            val consentOk = consent.optBoolean("enabled", false) && consent.optBoolean("permissions_granted", false) &&
+                when (type) {
+                    "video" -> consent.optBoolean("video", false)
+                    "ambient" -> consent.optBoolean("ambient", false)
+                    else -> consent.optBoolean("audio", false)
+                }
+            val p = JSONObject().put("child_id", cid).put("type", type)
+                .put("reason", if (consentOk) "Verifica genitoriale" else "Richiesta di verifica")
+                .put("max_minutes", 5)
+            doAsync({ ApiClient.postJson(this, "/calls/request", p) }) callPost@{ r ->
+                if (!r.ok) { toast(r.message()); load(); return@callPost }
+                val o = r.json()
+                toast(if (o.optString("status") == "accepted") "Verifica avviata (consenso già attivo)" else "Richiesta inviata")
+                startActivity(Intent(this, CallSessionActivity::class.java)
+                    .putExtra("call_id", o.optInt("id"))
+                    .putExtra("call_type", type)
+                    .putExtra("max_seconds", o.optInt("max_seconds", 300))
+                    .putExtra("child_name", child.optString("name", "Figlio")))
+            }
+        }
+    }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
 
     override fun onResume() {
         super.onResume()

@@ -51,7 +51,7 @@ class LocationTrackingActivity : BaseNavActivity() {
         content = FrameLayout(this).apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) }
         root.addView(content)
         setContentView(root)
-        showTab(0)
+        showTab(intent.getIntExtra("tab", 0).coerceIn(0, tabLabels.lastIndex))
         loadChildren()
     }
 

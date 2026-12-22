@@ -155,6 +155,39 @@ class CommercialActivity : BaseNavActivity() {
         })
         root.addView(info)
 
+        // Stato abbonamento, letto dall'endpoint già presente nel backend.
+        val premiumAnchor = UiKit.section(this, "Abbonamento famiglia")
+        root.addView(premiumAnchor)
+        val premiumBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(UiKit.card(this, premiumBox))
+        doAsync({ ApiClient.get(this, "/family/premium") }) { r ->
+            premiumBox.removeAllViews()
+            if (!r.ok) {
+                premiumBox.addView(UiKit.row(this, "Stato", r.message()))
+                return@doAsync
+            }
+            val o = r.json()
+            if (o.optBoolean("active", false)) {
+                val plan = o.optJSONObject("plan")
+                val planName = plan?.optString("name", "") ?: o.optString("plan", "")
+                premiumBox.addView(UiKit.row(this, "Piano", planName.ifBlank { "Premium" }))
+                val features = o.optJSONArray("features")
+                if (features != null && features.length() > 0) {
+                    val names = (0 until features.length()).map { features.optString(it) }
+                    premiumBox.addView(UiKit.row(this, "Funzioni", names.joinToString(", ")))
+                }
+                if (!o.optString("renews_at", "").isNullOrBlank())
+                    premiumBox.addView(UiKit.row(this, "Rinnovo", o.optString("renews_at")))
+            } else {
+                premiumBox.addView(UiKit.row(this, "Stato", "Piano famiglia gratuito"))
+                val plans = o.optJSONArray("plans")
+                if (plans != null && plans.length() > 0) {
+                    val names = (0 until plans.length()).map { plans.getJSONObject(it).optString("name") }
+                    premiumBox.addView(UiKit.row(this, "Piani disponibili", names.joinToString(", ")))
+                }
+            }
+        }
+
         // Filtro categorie
         val categories = listOf("Tutti") + products.map { it.category }.distinct()
         root.addView(UiKit.section(this, "Categorie"))
@@ -215,7 +248,11 @@ class CommercialActivity : BaseNavActivity() {
         }
         root.addView(disclaimer)
 
-        setContentView(UiKit.scroll(this, root))
+        val scroll = UiKit.scroll(this, root)
+        setContentView(scroll)
+        if (intent.getStringExtra("tab") == "premium") {
+            scroll.post { scroll.smoothScrollTo(0, premiumAnchor.top) }
+        }
         AppLog.i("SHOP", "Shop genitori aperto (admin=${SessionManager.isAdmin()}, tag=$affiliateTag, prodotti=${products.size})")
     }
 

@@ -37,6 +37,17 @@ pubblicazione su Google Play (sezione "Privacy Policy" del Play Console).
 - Sessioni di chiamata audio/video, segnali WebRTC, consensi per microfono,
   videocamera e ascolto ambientale.
 
+### Sicurezza: contatti emergenza, check-in e SOS
+- Contatti emergenza (nome, numero di telefono, relazione, note facoltative)
+  configurati dal genitore e visibili ai membri della famiglia.
+- Messaggi di check-in ("sono al sicuro") e di allarme SOS inviati dal figlio,
+  con stato di presa in carico/chiusura e nota facoltativa del genitore.
+- Eventuale ultima posizione GPS nota allegata solo se la condivisione GPS è già
+  attiva con consenso e il rilevamento è recente (entro 30 minuti).
+- L'app non effettua chiamate o SMS automatici e non richiede permessi aggiuntivi:
+  l'SOS genera una notifica prioritaria ai genitori, mentre il contatto viene
+  aperto nel dialer del telefono solo su richiesta esplicita del figlio.
+
 ## 2. Base giuridica (GDPR)
 
 - Esecuzione del contratto (funzionalità familiari).
@@ -55,7 +66,9 @@ disabilitabili e revocabili.
 ## 4. Conservazione e cancellazione
 
 I dati vengono conservati secondo lo stato funzionale dell'app (es. 365 giorni
-per i dati di posizione, a scelta della famiglia).
+per i dati di posizione, a scelta della famiglia). Check-in e SOS seguono la
+stessa finestra di conservazione configurata per la posizione e vengono rimossi
+automaticamente allo scadere.
 
 **Cancellazione account:** l'utente può eliminare il proprio account e i dati
 associati in modo autonomo, senza contattare il supporto:

@@ -12,6 +12,11 @@ Dati raccolti dalle app Android (User e Admin) e dal backend:
 | Elenco app installate | Dati di utilizzo | Solo se accesso alle usage stats | usage stats |
 | Eventi pubblicità (impression/click/conversione, posizionalità, package) | Dati di pubblicità | Monetizzazione (solo app User) | ads |
 | Chiamate (audio/video, segnali) | Dati sensibili | Solo con consenso | call |
+| Contatti emergenza (nome, numero, relazione, note) | Informazioni di contatto | Inseriti dal genitore, visibili alla famiglia | safety |
+| Check-in e messaggi SOS | Dati di sicurezza / messaggi | Inviati dal figlio; posizione allegata solo se GPS già condiviso | safety |
 
 Non raccolta: dati personali per pubblicità, profilazione, vendita di dati.
+Check-in e SOS non richiedono nuovi permessi Android e non effettuano chiamate o SMS
+automatici: l'SOS invia una notifica prioritaria ai genitori via backend/FCM, mentre i
+contatti emergenza vengono aperti nel dialer solo dopo azione esplicita del figlio.
 Riferimenti: Google Play Data Safety (Play Console), "Information for families" (topic 6209538).

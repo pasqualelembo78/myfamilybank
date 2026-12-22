@@ -170,7 +170,12 @@ class ParentalControlActivity : BaseNavActivity() {
                 }
                 override fun onNothingSelected(parent: AdapterView<*>) {}
             }
-            if (names.isNotEmpty()) selectedChildId = childIds[0]
+            val requested = intent.getIntExtra("child_id", 0)
+            val initial = childIds.indexOf(requested).takeIf { it >= 0 } ?: 0
+            if (names.isNotEmpty()) {
+                spinner.setSelection(initial)
+                selectedChildId = childIds[initial]
+            }
             refreshAll()
         }
     }
