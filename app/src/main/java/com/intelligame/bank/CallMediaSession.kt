@@ -116,6 +116,25 @@ object CallMediaSession {
         try { pc?.close() } catch (_: Exception) {}
         try { pcFactory?.dispose() } catch (_: Exception) {}
         try { eglBase?.release() } catch (_: Exception) {}
+        // reset completo per permettere una nuova sessione
+        context = null
+        callId = 0
+        callType = "audio"
+        role = "admin"
+        eglBase = null
+        pcFactory = null
+        pc = null
+        localAudioTrack = null
+        localVideoTrack = null
+        videoCapturer = null
+        iceConnected = false
+        remoteAudioReceived = false
+        startedMedia = false
+        ended = false
+        offerCreated = false
+        pendingSignals.clear()
+        pendingIce.clear()
+        remoteVideoTracks.clear()
     }
 
     fun sendSignal(kind: String, payload: String, force: Boolean = false) {
