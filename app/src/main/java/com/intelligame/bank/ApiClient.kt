@@ -13,7 +13,7 @@ import java.util.UUID
 
 object ApiClient {
     // Default: HTTPS via Apache reverse proxy (to configure). Fallback direct port for LAN/dev.
-    const val DEFAULT_BASE = "https://mail.mevacoin.com/myfamilybank"
+    const val DEFAULT_BASE = "https://www.myfamilybank.it/api"
 
     data class ApiResult(val ok: Boolean, val code: Int, val body: String) {
         fun json(): JSONObject = try { JSONObject(body) } catch (_: Exception) { JSONObject() }

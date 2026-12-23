@@ -50,7 +50,7 @@ DATABASE_URL = os.environ.get(
 )
 JWT_SECRET = os.environ.get("JWT_SECRET", "")
 JWT_TTL_MIN = int(os.environ.get("JWT_TTL_MIN", "43200"))
-PUBLIC_API_BASE = os.environ.get("PUBLIC_API_BASE", "https://mail.mevacoin.com/myfamilybank/api")
+PUBLIC_API_BASE = os.environ.get("PUBLIC_API_BASE", "https://www.myfamilybank.it/api")
 APP_ENV = os.environ.get("APP_ENV", "production").lower()
 if not JWT_SECRET or JWT_SECRET == "change-me" or (APP_ENV != "dev" and len(JWT_SECRET) < 24):
     raise RuntimeError("JWT_SECRET mancante o insicuro. Imposta JWT_SECRET in backend/.env")

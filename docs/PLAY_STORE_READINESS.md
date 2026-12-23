@@ -39,3 +39,8 @@ Da completare **prima** di presentare le app (Admin e User) a Google Play Consol
 ## G. Classificazione e contenuti
 1. Scegliere categoria (es. "Parenting" per Admin; "Family" per User).
 2. Compilare titolo, descrizione, screenshot, icona 512x512, contenuti adatti alle famiglie.
+
+## Endpoint API
+
+- Base ufficiale: `https://www.myfamilybank.it/api` (reverse proxy Apache verso `127.0.0.1:5110`; WebSocket chat su `https://www.myfamilybank.it/ws/chat`).
+- Il vecchio percorso `https://mail.mevacoin.com/myfamilybank` resta attivo solo per retrocompatibilità con installazioni precedenti; le nuove installazioni e l'aggiornamento automatico di `SessionManager.init` usano il dominio ufficiale.

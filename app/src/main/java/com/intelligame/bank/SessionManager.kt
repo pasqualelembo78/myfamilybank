@@ -18,7 +18,10 @@ object SessionManager {
 
     fun init(c: Context) {
         val p = prefs(c)
-        if (p.getString(KEY_BASE_URL, null).isNullOrBlank()) {
+        val current = p.getString(KEY_BASE_URL, null)
+        val legacy = current == "https://mail.mevacoin.com/myfamilybank" ||
+                     current == "https://mail.mevacoin.com/myfamilybank/"
+        if (current.isNullOrBlank() || legacy) {
             p.edit().putString(KEY_BASE_URL, ApiClient.DEFAULT_BASE).apply()
         }
     }
