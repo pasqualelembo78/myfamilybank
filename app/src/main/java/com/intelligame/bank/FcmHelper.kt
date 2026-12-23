@@ -16,7 +16,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import kotlin.concurrent.thread
 
 object FcmHelper {
-    private const val CHANNEL_ID = "myfamilybank_notifications"
+    private const val CHANNEL_ID = "myfamilybank_alerts_v2"
     private const val PERMISSION_REQUEST = 78
 
     fun ensureNotificationPermission(activity: AppCompatActivity) {
@@ -97,8 +97,11 @@ object FcmHelper {
             .setSmallIcon(if (isSos) android.R.drawable.ic_dialog_alert else android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
             .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setAutoCancel(true)
             .setContentIntent(pending)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setPriority(if (isCall || isChat || isSos || isCheckin) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(when {
                 isSos -> NotificationCompat.CATEGORY_ALARM
@@ -116,8 +119,11 @@ object FcmHelper {
         if (Build.VERSION.SDK_INT < 26) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(CHANNEL_ID, "MyFamilyBank", NotificationManager.IMPORTANCE_HIGH)
-        channel.description = "Notifiche e richieste di verifica"
+        val channel = NotificationChannel(CHANNEL_ID, "MyFamilyBank messaggi e avvisi", NotificationManager.IMPORTANCE_HIGH)
+        channel.description = "Messaggi chat, sicurezza e richieste"
+        channel.enableVibration(true)
+        channel.enableLights(true)
+        channel.setShowBadge(true)
         manager.createNotificationChannel(channel)
     }
 }

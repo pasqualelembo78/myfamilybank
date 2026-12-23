@@ -886,7 +886,16 @@ def _send_fcm_one(token: str, title: str, body: str, data: dict | None):
                 "token": token,
                 "notification": {"title": title, "body": body},
                 "data": {str(k): str(v) for k, v in (data or {}).items()},
-                "android": {"priority": "HIGH"},
+                "android": {
+                    "priority": "HIGH",
+                    "notification": {
+                        "channel_id": "myfamilybank_alerts_v2",
+                        "sound": "default",
+                        "default_sound": True,
+                        "default_vibrate_timings": True,
+                        "notification_priority": "PRIORITY_HIGH",
+                    },
+                },
             }
         }).encode()
         req = urllib.request.Request(
@@ -901,7 +910,12 @@ def _send_fcm_one(token: str, title: str, body: str, data: dict | None):
     payload = json.dumps({
         "to": token,
         "priority": "high",
-        "notification": {"title": title, "body": body},
+        "notification": {
+            "title": title, "body": body,
+            "channel_id": "myfamilybank_alerts_v2",
+            "sound": "default",
+            "android_channel_id": "myfamilybank_alerts_v2",
+        },
         "data": data or {},
     }).encode()
     req = urllib.request.Request(
@@ -3440,12 +3454,17 @@ def chat_conversation_public(db: Session, conv: ChatConversation, part: ChatPart
     people = []
     for p in participants:
         u = db.get(User, p.user_id)
+        child_id = None
+        if u and u.role == "child":
+            ch = db.execute(select(Child).where(Child.family_id == conv.family_id, Child.user_id == u.id)).scalar_one_or_none()
+            child_id = ch.id if ch else None
         people.append({
             "id": p.user_id,
             "name": u.name if u else "Utente rimosso",
             "role": u.role if u else "",
             "active": bool(u and u.active),
             "avatar": chat_avatar_for(db, conv.family_id, u),
+            "child_id": child_id,
         })
     last = db.execute(
         select(ChatMessage).where(ChatMessage.conversation_id == conv.id)

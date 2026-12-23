@@ -40,6 +40,10 @@ class ChatConversationActivity : BaseNavActivity() {
     private var oldestId = 0
     private var hasMore = true
     private var loading = false
+    private var targetChildId = 0
+    private var targetChildName = ""
+    private var callAudioBtn: TextView? = null
+    private var callVideoBtn: TextView? = null
 
     private val listener: (JSONObject) -> Unit = { event ->
         runOnUiThread { handleEvent(event) }
@@ -58,6 +62,14 @@ class ChatConversationActivity : BaseNavActivity() {
         }
         val bar = UiKit.topBar(this, "Chat 💬", { finish() }, refresh)
         titleView = bar.getChildAt(if (bar.childCount > 2) 1 else 0) as TextView
+        if (SessionManager.isAdmin()) {
+            callVideoBtn = headerBtn("📹") { startCallFromChat("video") }.apply { visibility = View.GONE }
+            callAudioBtn = headerBtn("📞") { startCallFromChat("audio") }.apply { visibility = View.GONE }
+            // insert before refresh (last child)
+            val insertAt = (bar.childCount - 1).coerceAtLeast(0)
+            bar.addView(callAudioBtn, insertAt)
+            bar.addView(callVideoBtn, insertAt + 1)
+        }
 
         bubbles = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -123,6 +135,65 @@ class ChatConversationActivity : BaseNavActivity() {
         reload()
     }
 
+    private fun headerBtn(icon: String, onClick: () -> Unit): TextView = TextView(this).apply {
+        text = icon; textSize = 18f; gravity = Gravity.CENTER
+        setPadding(dp(8), dp(4), dp(8), dp(4))
+        isClickable = true
+        setOnClickListener { onClick() }
+    }
+
+    private fun startCallFromChat(type: String) {
+        val childId = targetChildId
+        if (childId <= 0) {
+            Toast.makeText(this, "Chiamata disponibile solo nelle chat dirette con un figlio", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val name = targetChildName.ifBlank { "Figlio" }
+        Toast.makeText(this, "Controllo consenso...", Toast.LENGTH_SHORT).show()
+        doAsync({ ApiClient.get(this, "/calls/consent?child_id=$childId") }) { consentRes ->
+            val consent = if (consentRes.ok) consentRes.json() else JSONObject()
+            val consentOk = consent.optBoolean("enabled", false) && consent.optBoolean("permissions_granted", false) &&
+                (if (type == "video") consent.optBoolean("video", false) else consent.optBoolean("audio", false))
+            if (consentOk) {
+                doAsync({
+                    ApiClient.postJson(this, "/calls/request", JSONObject().put("child_id", childId).put("type", type)
+                        .put("reason", "Chiamata da chat").put("max_minutes", 5))
+                }) { reqRes ->
+                    if (!reqRes.ok) { Toast.makeText(this, reqRes.message(), Toast.LENGTH_LONG).show(); return@doAsync }
+                    val o = reqRes.json()
+                    Toast.makeText(this, if (o.optString("status") == "accepted") "Chiamata avviata (consenso già attivo)" else "Richiesta inviata", Toast.LENGTH_SHORT).show()
+                    startActivity(Intent(this, CallSessionActivity::class.java)
+                        .putExtra("call_id", o.optInt("id"))
+                        .putExtra("call_type", type)
+                        .putExtra("max_seconds", o.optInt("max_seconds", 300))
+                        .putExtra("child_name", name))
+                }
+            } else {
+                val input = EditText(this).apply { hint = "Motivo (facoltativo)" }
+                AlertDialog.Builder(this)
+                    .setTitle(if (type == "video") "Richiedi videochiamata" else "Richiedi chiamata audio")
+                    .setMessage("Il consenso iniziale non risulta attivo su questo dispositivo. Il figlio dovrà accettare la richiesta.")
+                    .setView(input)
+                    .setPositiveButton("Invia richiesta") { _, _ ->
+                        val p = JSONObject().put("child_id", childId).put("type", type)
+                            .put("reason", input.text.toString().ifBlank { "Chiamata da chat" })
+                            .put("max_minutes", 5)
+                        doAsync({ ApiClient.postJson(this, "/calls/request", p) }) { r ->
+                            if (!r.ok) { Toast.makeText(this, r.message(), Toast.LENGTH_LONG).show(); return@doAsync }
+                            val o = r.json()
+                            startActivity(Intent(this, CallSessionActivity::class.java)
+                                .putExtra("call_id", o.optInt("id"))
+                                .putExtra("call_type", type)
+                                .putExtra("max_seconds", o.optInt("max_seconds", 300))
+                                .putExtra("child_name", name))
+                        }
+                    }
+                    .setNegativeButton("Annulla", null)
+                    .show()
+            }
+        }
+    }
+
     private fun emojiButton(): TextView = TextView(this).apply {
         text = "😊"; textSize = 20f; gravity = Gravity.CENTER
         setPadding(dp(6), dp(8), dp(6), dp(8))
@@ -165,10 +236,36 @@ class ChatConversationActivity : BaseNavActivity() {
                 val c = rows.getJSONObject(i)
                 if (c.optInt("id") == conversationId) {
                     titleView.text = c.optString("name").ifBlank { "Chat" }
+                    configureCallButtons(c)
                     break
                 }
             }
         }
+    }
+
+    private fun configureCallButtons(conversation: JSONObject) {
+        if (!SessionManager.isAdmin()) return
+        val myId = SessionManager.userId(this)
+        val parts = conversation.optJSONArray("participants") ?: return
+        var foundChildId = 0
+        var foundChildName = ""
+        if (conversation.optString("kind") == "direct") {
+            for (i in 0 until parts.length()) {
+                val p = parts.getJSONObject(i)
+                if (p.optInt("id") == myId) continue
+                val cid = if (p.isNull("child_id")) 0 else p.optInt("child_id", 0)
+                if (p.optString("role") == "child" && cid > 0) {
+                    foundChildId = cid
+                    foundChildName = p.optString("name")
+                    break
+                }
+            }
+        }
+        targetChildId = foundChildId
+        targetChildName = foundChildName
+        val visible = if (targetChildId > 0) View.VISIBLE else View.GONE
+        callAudioBtn?.visibility = visible
+        callVideoBtn?.visibility = visible
     }
 
     private fun reload() {
@@ -228,7 +325,13 @@ class ChatConversationActivity : BaseNavActivity() {
     private fun addMessage(m: JSONObject, prepend: Boolean = false, scrollToBottom: Boolean = true) {
         val id = m.optInt("id")
         if (id <= 0 || !visibleIds.add(id)) return
-        val mine = m.optBoolean("mine")
+        val senderId = m.optInt("sender_id")
+        val myId = SessionManager.userId(this)
+        val mine = when {
+            senderId > 0 && myId > 0 -> senderId == myId
+            m.has("mine") -> m.optBoolean("mine")
+            else -> false
+        }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = if (mine) Gravity.END else Gravity.START
