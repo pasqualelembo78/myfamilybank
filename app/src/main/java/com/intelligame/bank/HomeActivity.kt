@@ -52,6 +52,7 @@ class HomeActivity : BaseNavActivity() {
         buildHome()
         refreshBalance()
         refreshChatUnread()
+        requestStartupPermissionsIfNeeded()
     }
 
     override fun onResume() {
@@ -197,6 +198,24 @@ class HomeActivity : BaseNavActivity() {
         "📋", "Log applicazione", "Eventi e diagnostica · copia o condividi", blue
     ) {
         startActivity(Intent(this, AppLogActivity::class.java))
+    }
+
+    private fun requestStartupPermissionsIfNeeded() {
+        val prefs = getSharedPreferences("myfamilybank_prefs", MODE_PRIVATE)
+        if (prefs.getBoolean("startup_perms_asked_v1", false)) return
+        val needed = mutableListOf<String>()
+        fun need(p: String) {
+            if (androidx.core.content.ContextCompat.checkSelfPermission(this, p) != android.content.pm.PackageManager.PERMISSION_GRANTED) needed.add(p)
+        }
+        need(android.Manifest.permission.RECORD_AUDIO)
+        need(android.Manifest.permission.CAMERA)
+        if (android.os.Build.VERSION.SDK_INT >= 33) need(android.Manifest.permission.POST_NOTIFICATIONS)
+        if (needed.isEmpty()) {
+            prefs.edit().putBoolean("startup_perms_asked_v1", true).apply()
+            return
+        }
+        prefs.edit().putBoolean("startup_perms_asked_v1", true).apply()
+        androidx.core.app.ActivityCompat.requestPermissions(this, needed.toTypedArray(), 9101)
     }
 
     private fun chatTile(admin: Boolean): LinearLayout {
