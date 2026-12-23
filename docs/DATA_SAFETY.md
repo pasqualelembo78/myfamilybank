@@ -17,6 +17,8 @@ Dati raccolti dalle app Android (User e Admin) e dal backend:
 | Codice buono regalo | Codice identificativo | Assegnato dal genitore per un buono da riscattare | gift_card |
 | Pagamenti in negozi convenzionati (richieste e importo) | Dati di spesa | Richieste del figlio su negozi attivi della famiglia; importo in MVC | partner_payment |
 | Ricalibrazioni di topup (importo, metodo, riferimento provider, nota) | Dati di transazione | Inseriti dall'admin per le ricariche reali | payment |
+| Grant MVC virtuali (importo, motivo) | Dati di budget virtuale | Inseriti dall'admin; non sono pagamenti reali | payment |
+| Registrazioni pagamenti reali esterni (importo EUR, equivalente MVC, riferimenti opzionali) | Dati dichiarati dall'admin | Dichiarazione manuale non verificata; non muove i saldi MVC | payment |
 
 Non raccolta: dati personali per pubblicità, profilazione, vendita di dati.
 Check-in e SOS non richiedono nuovi permessi Android e non effettuano chiamate o SMS

@@ -25,6 +25,16 @@ class AdminPaymentsActivity : BaseNavActivity() {
     private lateinit var transferListBox: LinearLayout
     private lateinit var transferChildSpinner: Spinner
     private lateinit var transferAmountInput: EditText
+    private lateinit var grantAmountInput: EditText
+    private lateinit var grantReasonInput: EditText
+    private lateinit var grantListBox: LinearLayout
+    private lateinit var extChildSpinner: Spinner
+    private lateinit var extAmountEurInput: EditText
+    private lateinit var extPayerInput: EditText
+    private lateinit var extRecipientInput: EditText
+    private lateinit var extRefInput: EditText
+    private lateinit var extNoteInput: EditText
+    private lateinit var extListBox: LinearLayout
     private val providerIds = mutableListOf<String>()
     private val providerLabels = mutableListOf<String>()
     private var rate = 100
@@ -79,13 +89,46 @@ class AdminPaymentsActivity : BaseNavActivity() {
         transferListBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(UiKit.card(this, transferListBox))
 
+        root.addView(UiKit.section(this, "Budget virtuale (MVC)"))
+        grantAmountInput = EditText(this).apply { hint = "MVC da aggiungere (es. 100)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER }
+        grantReasonInput = EditText(this).apply { hint = "Motivo (facoltativo, es. paghetta settimanale)" }
+        root.addView(UiKit.card(this,
+            TextView(this).apply { text = "Aggiungi MVC virtuali al saldo genitore. NON è un pagamento reale e non passa da PayPal/banca."; textSize = 11f; setTextColor(Color.parseColor("#B45309")) },
+            grantAmountInput,
+            grantReasonInput,
+            UiKit.button(this, "➕ Aggiungi MVC virtuali", "#8B5CF6") { createGrant() }
+        ))
+        grantListBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(UiKit.card(this, grantListBox))
+
+        root.addView(UiKit.section(this, "Pagamento reale esterno (registrazione)"))
+        extChildSpinner = Spinner(this)
+        extAmountEurInput = EditText(this).apply { hint = "Importo EUR (es. 10.00)"; inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL }
+        extPayerInput = EditText(this).apply { hint = "PayPal genitore (email/handle, facolt.)" }
+        extRecipientInput = EditText(this).apply { hint = "PayPal figlio (email/handle, facolt.)" }
+        extRefInput = EditText(this).apply { hint = "Riferimento transazione (facolt.)" }
+        extNoteInput = EditText(this).apply { hint = "Nota (facolt.)" }
+        root.addView(UiKit.card(this,
+            TextView(this).apply { text = "Registra un pagamento PayPal fatto FUORI dall'app (genitore → figlio). Non verificato automaticamente. NON muove i saldi MVC."; textSize = 11f; setTextColor(Color.parseColor("#B45309")) },
+            TextView(this).apply { text = "Figlio"; textSize = 12f; setTextColor(Color.parseColor(UiKit.TEXT_DIM)) },
+            extChildSpinner,
+            extAmountEurInput,
+            extPayerInput,
+            extRecipientInput,
+            extRefInput,
+            extNoteInput,
+            UiKit.button(this, "📝 Registra pagamento esterno", "#0F766E") { createExternalRecord() }
+        ))
+        extListBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(UiKit.card(this, extListBox))
+
         setContentView(UiKit.scroll(this, root))
         loadConfig()
     }
 
     override fun onResume() {
         super.onResume()
-        if (SessionManager.isLoggedIn(this) && SessionManager.isAdmin()) { loadWallet(); loadTopups(); loadTransfers() }
+        if (SessionManager.isLoggedIn(this) && SessionManager.isAdmin()) { loadWallet(); loadTopups(); loadTransfers(); loadGrants(); loadExternalRecords() }
     }
 
     private fun loadConfig() {
@@ -112,7 +155,7 @@ class AdminPaymentsActivity : BaseNavActivity() {
             providerSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, providerLabels).also {
                 it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
             }
-            loadWallet(); loadTopups(); loadTransferChildren(); loadTransfers()
+            loadWallet(); loadTopups(); loadTransferChildren(); loadTransfers(); loadGrants(); loadExternalRecords()
         }
     }
 
@@ -127,8 +170,14 @@ class AdminPaymentsActivity : BaseNavActivity() {
                 childIds.add(o.optInt("id"))
                 childNames.add(o.optString("name", "Figlio"))
             }
-            transferChildSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, childNames).also {
+            val names = childNames.toList()
+            transferChildSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, names).also {
                 it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+            if (::extChildSpinner.isInitialized) {
+                extChildSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, names).also {
+                    it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                }
             }
         }
     }
@@ -289,6 +338,69 @@ class AdminPaymentsActivity : BaseNavActivity() {
             val d = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).parse(iso.substring(0, minOf(19, iso.length))) ?: return iso
             java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY).format(d)
         } catch (_: Exception) { iso }
+    }
+
+    private fun createGrant() {
+        val amount = grantAmountInput.text.toString().trim().toIntOrNull()
+        if (amount == null || amount <= 0) { toast("Inserisci un importo MVC valido"); return }
+        val body = JSONObject().put("amount_mvc_cents", amount)
+        val reason = grantReasonInput.text.toString().trim()
+        if (reason.isNotEmpty()) body.put("reason", reason)
+        doAsync({ ApiClient.postJson(this, "/admin/payments/grant", body) }) { r ->
+            if (!r.ok) { toast(r.message()); return@doAsync }
+            val already = r.json().optBoolean("already", false)
+            toast(if (already) "Grant già applicato" else "MVC virtuali aggiunti al saldo genitore")
+            grantAmountInput.setText(""); grantReasonInput.setText("")
+            loadWallet(); loadGrants()
+        }
+    }
+
+    private fun loadGrants() {
+        doAsync({ ApiClient.get(this, "/admin/payments/grants?limit=20") }) { r ->
+            grantListBox.removeAllViews()
+            if (!r.ok) { grantListBox.addView(UiKit.row(this, "Errore", r.message())); return@doAsync }
+            val a = r.arr()
+            if (a.length() == 0) { grantListBox.addView(UiKit.row(this, "Grant", "Nessun grant virtuale")); return@doAsync }
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                grantListBox.addView(UiKit.row(this, "+${o.optString("amount_mvc")} MVC (virtuale)", "${o.optString("date")} · ${o.optString("reason", "")}"))
+            }
+        }
+    }
+
+    private fun createExternalRecord() {
+        val idx = extChildSpinner.selectedItemPosition
+        val cid = childIds.getOrNull(idx) ?: 0
+        if (cid <= 0) { toast("Seleziona un figlio"); return }
+        val eur = extAmountEurInput.text.toString().trim().replace(",", ".").toDoubleOrNull()
+        if (eur == null || eur <= 0) { toast("Inserisci un importo EUR valido"); return }
+        val cents = Math.round(eur * 100).toInt()
+        val body = JSONObject().put("child_id", cid).put("amount_eur_cents", cents)
+        val payer = extPayerInput.text.toString().trim(); if (payer.isNotEmpty()) body.put("payer_label", payer)
+        val rec = extRecipientInput.text.toString().trim(); if (rec.isNotEmpty()) body.put("recipient_label", rec)
+        val ref = extRefInput.text.toString().trim(); if (ref.isNotEmpty()) body.put("reference", ref)
+        val note = extNoteInput.text.toString().trim(); if (note.isNotEmpty()) body.put("note", note)
+        doAsync({ ApiClient.postJson(this, "/admin/payments/external-records", body) }) { r ->
+            if (!r.ok) { toast(r.message()); return@doAsync }
+            toast("Pagamento esterno registrato (non verificato)")
+            extAmountEurInput.setText(""); extPayerInput.setText(""); extRecipientInput.setText(""); extRefInput.setText(""); extNoteInput.setText("")
+            loadExternalRecords()
+        }
+    }
+
+    private fun loadExternalRecords() {
+        doAsync({ ApiClient.get(this, "/admin/payments/external-records?limit=20") }) { r ->
+            extListBox.removeAllViews()
+            if (!r.ok) { extListBox.addView(UiKit.row(this, "Errore", r.message())); return@doAsync }
+            val a = r.arr()
+            if (a.length() == 0) { extListBox.addView(UiKit.row(this, "Registrazioni", "Nessuna")); return@doAsync }
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                val label = "${o.optString("child_name")} · ${o.optString("amount_eur")} EUR (${o.optString("mvc_equivalent")} MVC eq.)"
+                val detail = "${o.optString("date")} · ${o.optString("status")} · NON VERIFICATO"
+                extListBox.addView(UiKit.row(this, label, detail))
+            }
+        }
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()

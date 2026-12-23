@@ -448,6 +448,44 @@ class PaymentTopup(Base):
     confirmed_at = Column(DateTime, nullable=True)
 
 
+class VirtualGrant(Base):
+    """Grant esplicito di MVC virtuali sul saldo genitore (budget familiare). Non è un pagamento reale."""
+    __tablename__ = "virtual_grants"
+    __table_args__ = (
+        Index("ix_virtual_grant_family_created", "family_id", "created_at"),
+    )
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    amount_mvc_cents = Column(Integer, nullable=False)
+    reason = Column(String(300), nullable=True)
+    status = Column(String(16), default="granted", nullable=False)
+    idempotency_key = Column(String(120), unique=True, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+
+class ExternalPaymentRecord(Base):
+    """Registrazione manuale di un pagamento reale esterno (es. PayPal P2P). NON verificata, NON muove MVC."""
+    __tablename__ = "external_payment_records"
+    __table_args__ = (
+        Index("ix_external_payment_family_child", "family_id", "child_id", "created_at"),
+    )
+    id = Column(Integer, primary_key=True)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False, index=True)
+    child_id = Column(Integer, ForeignKey("children.id", ondelete="CASCADE"), nullable=False, index=True)
+    amount_eur_cents = Column(Integer, nullable=False)
+    mvc_equivalent_cents = Column(Integer, nullable=False)
+    method = Column(String(40), default="paypal_manual", nullable=False)
+    payer_label = Column(String(200), nullable=True)      # es. email/handle PayPal genitore (dato opzionale)
+    recipient_label = Column(String(200), nullable=True)  # es. email/handle PayPal figlio
+    reference = Column(String(200), nullable=True)
+    note = Column(String(500), nullable=True)
+    status = Column(String(32), default="declared_unverified", nullable=False)
+    idempotency_key = Column(String(120), unique=True, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+
 class DeviceRule(Base):
     __tablename__ = "device_rules"
     id = Column(Integer, primary_key=True)
@@ -1217,6 +1255,22 @@ class PartnerPaymentIn(BaseModel):
     amount_mvc_cents: int
 
 
+class VirtualGrantIn(BaseModel):
+    amount_mvc_cents: int
+    reason: str | None = None
+    idempotency_key: str | None = None
+
+
+class ExternalPaymentRecordIn(BaseModel):
+    child_id: int
+    amount_eur_cents: int
+    payer_label: str | None = None
+    recipient_label: str | None = None
+    reference: str | None = None
+    note: str | None = None
+    idempotency_key: str | None = None
+
+
 # ───────────────────────── Endpoint base ─────────────────────────
 
 @app.get("/api/health")
@@ -1822,6 +1876,154 @@ def transfer_to_child(payload: PaymentTransferIn, db: Session = Depends(get_db),
         "new_parent_balance_cents": int(s["admin_mvc_cents"]),
         "transaction_id": entry.id,
     }
+
+
+def _virtual_grant_to_dict(g: VirtualGrant) -> dict:
+    return {
+        "id": g.id,
+        "amount_mvc_cents": int(g.amount_mvc_cents),
+        "amount_mvc": fmt_mvc(g.amount_mvc_cents),
+        "reason": g.reason or "",
+        "status": g.status,
+        "date": g.created_at.strftime("%d/%m/%Y %H:%M"),
+        "virtual": True,
+    }
+
+
+@app.get("/admin/payments/grants")
+def list_virtual_grants(limit: int = 50, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    rows = db.execute(select(VirtualGrant).where(VirtualGrant.family_id == auth.family_id)
+                      .order_by(VirtualGrant.created_at.desc(), VirtualGrant.id.desc())
+                      .limit(min(max(limit, 1), 200))).scalars().all()
+    return [_virtual_grant_to_dict(g) for g in rows]
+
+
+@app.post("/admin/payments/grant", status_code=201)
+def create_virtual_grant(payload: VirtualGrantIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    """Aggiunge MVC virtuali al saldo genitore (budget familiare). NON è un pagamento reale."""
+    amount = int(payload.amount_mvc_cents)
+    if amount <= 0:
+        raise HTTPException(400, "Importo deve essere positivo")
+    max_mvc = int(os.environ.get("VIRTUAL_GRANT_MAX_MVC_CENTS", "1000000"))  # default 10.000 MVC
+    if amount > max_mvc:
+        raise HTTPException(400, f"Importo massimo per grant: {fmt_mvc(max_mvc)} MVC")
+    idem = f"grant:{payload.idempotency_key}" if payload.idempotency_key else None
+    if idem:
+        existing = db.execute(select(VirtualGrant).where(VirtualGrant.idempotency_key == idem)).scalar_one_or_none()
+        if existing is not None:
+            return {"ok": True, "already": True, "grant": _virtual_grant_to_dict(existing)}
+    fam = db.get(Family, auth.family_id)
+    if fam is None:
+        raise HTTPException(404, "Famiglia non trovata")
+    g = VirtualGrant(family_id=auth.family_id, amount_mvc_cents=amount,
+                     reason=(payload.reason or "")[:300] or None,
+                     status="granted", idempotency_key=idem, created_by=auth.user_id)
+    db.add(g)
+    s = _family_settings(fam)
+    s["admin_mvc_cents"] = int(s.get("admin_mvc_cents", 0)) + amount
+    _save_family_settings(fam, s)
+    audit(db, auth, "payment.virtual_grant", f"+{fmt_mvc(amount)} MVC",
+          {"amount_mvc_cents": amount, "reason": payload.reason or "", "virtual": True})
+    notify(db, auth.user_id, "Budget virtuale aggiornato",
+           f"{fmt_mvc(amount)} MVC virtuali aggiunti al saldo genitore.", auth.family_id,
+           kind="payment", data_extra={"kind": "virtual_grant", "amount_mvc_cents": amount})
+    db.commit()
+    db.refresh(g)
+    return {"ok": True, "already": False, "grant": _virtual_grant_to_dict(g),
+            "new_parent_balance_cents": int(s["admin_mvc_cents"])}
+
+
+def _external_payment_to_dict(p: ExternalPaymentRecord, child_name: str = "") -> dict:
+    return {
+        "id": p.id,
+        "child_id": p.child_id,
+        "child_name": child_name,
+        "amount_eur_cents": int(p.amount_eur_cents),
+        "amount_eur": f"{p.amount_eur_cents / 100:.2f}",
+        "mvc_equivalent_cents": int(p.mvc_equivalent_cents),
+        "mvc_equivalent": fmt_mvc(p.mvc_equivalent_cents),
+        "method": p.method,
+        "payer_label": p.payer_label or "",
+        "recipient_label": p.recipient_label or "",
+        "reference": p.reference or "",
+        "note": p.note or "",
+        "status": p.status,
+        "verified": False,
+        "unverified": True,
+        "date": p.created_at.strftime("%d/%m/%Y %H:%M"),
+    }
+
+
+@app.get("/admin/payments/external-records")
+def list_external_payments(child_id: int | None = None, limit: int = 50,
+                           db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    stmt = select(ExternalPaymentRecord).where(ExternalPaymentRecord.family_id == auth.family_id)
+    if child_id is not None:
+        stmt = stmt.where(ExternalPaymentRecord.child_id == child_id)
+    rows = db.execute(stmt.order_by(ExternalPaymentRecord.created_at.desc(), ExternalPaymentRecord.id.desc())
+                      .limit(min(max(limit, 1), 200))).scalars().all()
+    out = []
+    for p in rows:
+        child = db.get(Child, p.child_id)
+        out.append(_external_payment_to_dict(p, child.name if child else ""))
+    return out
+
+
+@app.get("/payments/external-records")
+def list_external_payments_kid(limit: int = 50, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
+    ids = visible_child_ids(db, auth)
+    if not ids:
+        return []
+    stmt = (select(ExternalPaymentRecord)
+            .where(ExternalPaymentRecord.family_id == auth.family_id,
+                   ExternalPaymentRecord.child_id.in_(ids))
+            .order_by(ExternalPaymentRecord.created_at.desc(), ExternalPaymentRecord.id.desc())
+            .limit(min(max(limit, 1), 200)))
+    rows = db.execute(stmt).scalars().all()
+    out = []
+    for p in rows:
+        child = db.get(Child, p.child_id)
+        out.append(_external_payment_to_dict(p, child.name if child else ""))
+    return out
+
+
+@app.post("/admin/payments/external-records", status_code=201)
+def create_external_payment_record(payload: ExternalPaymentRecordIn, db: Session = Depends(get_db), auth: Auth = Depends(admin_only)):
+    """Registra un pagamento reale esterno (es. PayPal P2P) dichiarato dal genitore.
+    NON è verificato automaticamente e NON muove i saldi MVC."""
+    child = child_in_family(db, auth.family_id, payload.child_id)
+    amount_eur = int(payload.amount_eur_cents)
+    if amount_eur <= 0:
+        raise HTTPException(400, "Importo deve essere positivo")
+    idem = f"external:{payload.idempotency_key}" if payload.idempotency_key else None
+    if idem:
+        existing = db.execute(select(ExternalPaymentRecord).where(ExternalPaymentRecord.idempotency_key == idem)).scalar_one_or_none()
+        if existing is not None:
+            return {"ok": True, "already": True, "record": _external_payment_to_dict(existing, child.name)}
+    rate = _payment_rate()
+    mvc_equiv = amount_eur * rate // 100
+    rec = ExternalPaymentRecord(
+        family_id=auth.family_id, child_id=child.id,
+        amount_eur_cents=amount_eur, mvc_equivalent_cents=mvc_equiv,
+        method="paypal_manual",
+        payer_label=(payload.payer_label or "")[:200] or None,
+        recipient_label=(payload.recipient_label or "")[:200] or None,
+        reference=(payload.reference or "")[:200] or None,
+        note=(payload.note or "")[:500] or None,
+        status="declared_unverified", idempotency_key=idem, created_by=auth.user_id,
+    )
+    db.add(rec)
+    audit(db, auth, "payment.external_record", child.name,
+          {"child_id": child.id, "amount_eur_cents": amount_eur, "mvc_equivalent_cents": mvc_equiv,
+           "method": "paypal_manual", "verified": False})
+    if child.user_id:
+        notify(db, child.user_id, "Pagamento reale registrato (non verificato)",
+               f"Il genitore ha registrato un pagamento di {amount_eur/100:.2f} EUR ({fmt_mvc(mvc_equiv)} MVC equivalenti). Non verificato automaticamente.",
+               auth.family_id, kind="payment",
+               data_extra={"kind": "external_payment_record", "amount_eur_cents": amount_eur})
+    db.commit()
+    db.refresh(rec)
+    return {"ok": True, "already": False, "record": _external_payment_to_dict(rec, child.name)}
 
 
 @app.get("/admin/payments/wallet")

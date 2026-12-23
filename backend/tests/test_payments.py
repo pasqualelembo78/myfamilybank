@@ -303,3 +303,83 @@ def test_partners_list(client):
     assert r.status_code == 200, r.text
     lst = client.get("/partners", headers=auth(child)).json()
     assert len(lst) == 1 and lst[0]["name"] == "Bar di Roma"
+
+
+def test_virtual_grant_creates_budget_without_real_payment(client):
+    admin, child, _ = register_family(client, "grant@test.local")
+    r = client.post("/admin/payments/grant", headers=auth(admin), json={
+        "amount_mvc_cents": 2500,
+        "reason": "Paghetta virtuale",
+        "idempotency_key": "g1",
+    })
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert body["grant"]["virtual"] is True
+    assert body["grant"]["amount_mvc_cents"] == 2500
+
+    w = client.get("/admin/payments/wallet", headers=auth(admin)).json()
+    # initial 100 + 2500
+    assert w["balance_mvc_cents"] == 2600
+
+    # idempotent
+    r2 = client.post("/admin/payments/grant", headers=auth(admin), json={
+        "amount_mvc_cents": 2500,
+        "reason": "Paghetta virtuale",
+        "idempotency_key": "g1",
+    })
+    assert r2.status_code == 201
+    assert r2.json()["already"] is True
+    w2 = client.get("/admin/payments/wallet", headers=auth(admin)).json()
+    assert w2["balance_mvc_cents"] == 2600
+
+    grants = client.get("/admin/payments/grants", headers=auth(admin)).json()
+    assert len(grants) == 1
+    assert grants[0]["reason"] == "Paghetta virtuale"
+
+
+def test_external_payment_record_is_manual_and_does_not_move_mvc(client):
+    admin, child, child_id = register_family(client, "external@test.local")
+    before_admin = client.get("/admin/payments/wallet", headers=auth(admin)).json()["balance_mvc_cents"]
+    before_child = client.get("/wallets", headers=auth(child)).json()[0]["balance_cents"]
+
+    r = client.post("/admin/payments/external-records", headers=auth(admin), json={
+        "child_id": child_id,
+        "amount_eur_cents": 1500,
+        "payer_label": "genitore@example.com",
+        "recipient_label": "figlio@example.com",
+        "reference": "PP-123",
+        "note": "Regalo compleanno",
+        "idempotency_key": "ext1",
+    })
+    assert r.status_code == 201, r.text
+    body = r.json()
+    rec = body["record"]
+    assert rec["status"] == "declared_unverified"
+    assert rec["verified"] is False
+    assert rec["unverified"] is True
+    assert rec["amount_eur_cents"] == 1500
+    assert rec["mvc_equivalent_cents"] == 1500  # default rate 100
+
+    # no MVC movement
+    after_admin = client.get("/admin/payments/wallet", headers=auth(admin)).json()["balance_mvc_cents"]
+    after_child = client.get("/wallets", headers=auth(child)).json()[0]["balance_cents"]
+    assert after_admin == before_admin
+    assert after_child == before_child
+
+    # idempotent
+    r2 = client.post("/admin/payments/external-records", headers=auth(admin), json={
+        "child_id": child_id,
+        "amount_eur_cents": 1500,
+        "idempotency_key": "ext1",
+    })
+    assert r2.status_code == 201
+    assert r2.json()["already"] is True
+
+    # kid can list own records
+    kid_list = client.get("/payments/external-records", headers=auth(child)).json()
+    assert len(kid_list) == 1
+    assert kid_list[0]["reference"] == "PP-123"
+
+    admin_list = client.get("/admin/payments/external-records", headers=auth(admin)).json()
+    assert len(admin_list) == 1

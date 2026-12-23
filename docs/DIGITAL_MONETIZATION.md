@@ -128,3 +128,12 @@ spesa in circuito convenzionato, e cash-out tramite partner autorizzato
 
 UI: `GiftCardRedeemActivity` (kid, inserimento codice), `PartnerPaymentActivity`
 (kid, scelta negozio + importo) e `PartnerPaymentAdminActivity` (approva/rifiuta).
+
+## 8. Modello economico (definitivo, A+B1+B2)
+
+- **MVC = valuta virtuale di famiglia** (budget/paghetta). Non è denaro reale, non è un credito rimborsabile, non è custodito da MyFamilyBank.
+- **Grant virtuale (admin)**: `POST /admin/payments/grant` (idempotente) aggiunge MVC virtuali al saldo genitore come budget familiare, senza pagamento esterno. `GET /admin/payments/grants`.
+- **Ricarica reale (opzionale, esterna)**: le integrazioni PayPal/Stripe e le conferme manuali restano disponibili ma possono restare disabilitate/non usate. I soldi reali restano sul canale esterno (conto del genitore), mai sul conto del fondatore.
+- **Trasferimento interno MVC (genitore→figlio)**: `POST /admin/payments/transfer` (idempotente) sposta MVC dal saldo genitore al wallet figlio (circuito chiuso, auditato).
+- **Pagamento reale PayPal genitore→figlio (facoltativo, esterno)**: avviene fuori dall'app, direttamente tra i due conti PayPal. L'app registra solo una **dichiarazione manuale non verificata** tramite `POST /admin/payments/external-records` (importo EUR, equivalente MVC, riferimenti opzionali). `GET /admin/payments/external-records` (admin) e `GET /payments/external-records` (figlio). Questa registrazione **non muove i saldi MVC** e **non verifica automaticamente** la transazione.
+- **Nessun denaro transita dal conto del fondatore.**

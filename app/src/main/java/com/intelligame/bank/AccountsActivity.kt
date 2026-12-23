@@ -77,6 +77,41 @@ class AccountsActivity : BaseNavActivity() {
                 container.addView(UiKit.button(this, "📈 Apri storico completo") {
                     startActivity(Intent(this, MovementsActivity::class.java))
                 })
+                loadExternalPayments()
+            }
+        }
+    }
+
+    private fun loadExternalPayments() {
+        val path = if (SessionManager.isAdmin()) "/admin/payments/external-records?limit=20" else "/payments/external-records?limit=20"
+        thread {
+            val r = ApiClient.get(this, path)
+            runOnUiThread {
+                container.addView(UiKit.section(this, "Pagamenti reali ricevuti (dichiarati)"))
+                container.addView(TextView(this).apply {
+                    text = "Registrazioni manuali del genitore: NON verificate automaticamente e NON muovono i saldi MVC."
+                    textSize = 11f; setTextColor(Color.parseColor("#B45309"))
+                })
+                if (!r.ok) { container.addView(UiKit.row(this, "Errore", r.message())); return@runOnUiThread }
+                val a = r.arr()
+                if (a.length() == 0) {
+                    container.addView(UiKit.row(this, "Nessuna registrazione", ""))
+                    return@runOnUiThread
+                }
+                for (i in 0 until a.length()) {
+                    val o = a.getJSONObject(i)
+                    val card = UiKit.card(this,
+                        UiKit.row(this, "Importo reale", "${o.optString("amount_eur")} EUR"),
+                        UiKit.row(this, "Equivalente", "${o.optString("mvc_equivalent")} MVC"),
+                        UiKit.row(this, "Stato", "Dichiarato dal genitore · NON verificato"),
+                        UiKit.row(this, "Data", o.optString("date", ""))
+                    )
+                    val ref = o.optString("reference", "")
+                    if (ref.isNotEmpty()) card.addView(UiKit.row(this, "Riferimento", ref))
+                    val note = o.optString("note", "")
+                    if (note.isNotEmpty()) card.addView(UiKit.row(this, "Nota", note))
+                    container.addView(card)
+                }
             }
         }
     }
