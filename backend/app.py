@@ -61,7 +61,7 @@ PHOTO_DIR.mkdir(parents=True, exist_ok=True)
 CHAT_DIR = BASE / "data" / "chat"
 CHAT_DIR.mkdir(parents=True, exist_ok=True)
 CHAT_MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024  # 10 MB
-CHAT_MAX_BODY_CHARS = 2000
+CHAT_MAX_BODY_CHARS = 10000
 CHAT_ALLOWED_ATTACHMENTS = {
     "jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
     "gif": "image/gif", "webp": "image/webp", "pdf": "application/pdf",
