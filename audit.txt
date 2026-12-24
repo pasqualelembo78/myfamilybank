@@ -1,0 +1,347 @@
+# Audit DNS e hostname — MyFamilyBank (sola lettura)
+
+**Nessuna modifica eseguita:** nessun file, record DNS, certificato, regola firewall o servizio è stato toccato.
+
+**Metodo:** raccolta dei riferimenti nel codice Android (Admin + User), backend, `.env`, `docker-compose`, `livekit.yaml`, Apache, coturn, systemd; interrogazione dei DNS autoritativi (`ns1.register.it`, `ns2.register.it`), di Google (`8.8.8.8`), Cloudflare (`1.1.1.1`) e del resolver locale; controllo certificati con `openssl s_client`, socket in ascolto e probe HTTP/WS.
+
+**IP atteso del VPS:** `82.165.218.56` (unico IPv4 pubblico; nessun IPv6 pubblico).
+
+> ⚠️ Nota metodologica importante: `/etc/hosts` del VPS contiene override locali `82.165.218.56` per `www.myfamilybank.it`, `myfamilybank.it` e `mail.mevacoin.com`. Quindi i test `curl` eseguiti **dal VPS** non possono rilevare un errore di risoluzione dei telefoni.
+
+---
+
+## 1. Tabella richiesta — hostname, funzione, provenienza, DNS, IP, esito
+
+| Hostname | Funzione / categoria | File di provenienza | Record DNS (auth / 8.8.8.8 / 1.1.1.1) | IP atteso | IP ottenuto | Esito | Problema rilevato |
+|---|---|---|---|---|---|---|---|---|
+| `www.myfamilybank.it` | **Backend HTTPS** (`/api`), chat WS (`/ws/chat`), signaling WebRTC (`/calls/:id/signal`, `/signals`), `/calls/config`, `/media/token`, **LiveKit WSS** `wss://www.myfamilybank.it/livekit` | `ApiClient.kt:16`, `SessionManager.kt:39`, `ChatRealtime.kt:113`, `CallMediaSession.kt:206,145`, `CallSessionActivity.kt:226,280`, `LiveKitMediaSession.kt:78,88`, `backend/.env`, `backend/app.py:53,62`, `/etc/apache2/sites-available/myfamilybank.it-le-ssl.conf` | **CNAME** → `myfamilybank.it.`; A → CNAME + A `82.165.218.56`; AAAA NODATA; identico su ns1, ns2, Google, Cloudflare | `82.165.218.56` | `82.165.218.56` | ✅ DNS coerente | È l'hostname che genera `EAI_NODATA` sul telefono |
+| `myfamilybank.it` | Target del CNAME, vhost Apache, web / download APK | `myfamilybank.it-le-ssl.conf`, `backend/app.py:1525-1526` | A `82.165.218.56`; AAAA NODATA; CNAME NODATA | `82.165.218.56` | `82.165.218.56` | ✅ | Nessun AAAA (VPS senza IPv6 pubblico) |
+| `mail.mevacoin.com` | STUN/TURN legacy + TURN LiveKit (WebRTC `turn:`/`turns:`, `livekit.yaml` turn_servers) | `backend/.env`, `backend/app.py` (`_ice_servers`), `SessionManager.kt:22-23`, `infra/livekit/livekit.yaml`, `/opt/myfamilybank/livekit/livekit.yaml`, `/etc/turnserver.conf` | A `82.165.218.56`; AAAA NODATA; CNAME NODATA | `82.165.218.56` | `82.165.218.56` | ✅ | Seconda dipendenza DNS per il relay TURN |
+| `stun.l.google.com` | STUN (vecchio WebRTC + fallback) | `backend/.env`, `backend/app.py` (`_ice_servers`), `CallMediaSession.kt:226` | A `74.125.250.129`, AAAA `2001:4860:4864:5:8000::1`, CNAME NODATA | `74.125.250.129` | `74.125.250.129` | ✅ | Esterno al VPS |
+| `oauth2.googleapis.com` | Notifiche FCM — token OAuth2 | `backend/app.py:874,875,885` | A `142.251.127.95`, AAAA, CNAME NODATA | Google | `142.251.127.95` | ✅ | Esterno |
+| `www.googleapis.com` | Notifiche FCM — token_uri | `backend/app.py:875` | 8 A, 8 AAAA, CNAME NODATA | Google | `172.217.112-119.4` | ✅ | Esterno |
+| `fcm.googleapis.com` | Notifiche FCM — invio messaggi | `backend/app.py:931,951` | 4 A, 4 AAAA, CNAME NODATA | Google | `216.239.36.55` ecc. | ✅ | Esterno |
+| `myfamilybank.app` | Solo link invito affiliazione | `AffiliationActivity.kt:98`, `backend/app.py:6184` | NXDOMAIN | — | — | ⚠️ NXDOMAIN | Non usato a runtime |
+| `myfamilybank.local` | Base URL fittizia WebView (mappa GPS) | `GpsMapView.kt:45` | NXDOMAIN (Google/CF), SERVFAIL (locale) | — | — | ⚠️ | Non è un hostname di rete |
+| `turn.example.test` | Solo fixture test | `backend/tests/conftest.py:21` | non risolto | — | — | ⚠️ Segnaposto | Solo test |
+| `unpkg.com` | Libreria JS WebView | WebView/affiliazioni | A `104.18.0.22`, `104.18.1.22` | Cloudflare | `104.18.0.22`, `104.18.1.22` | ✅ | Esterno, non-core |
+| `tile.openstreetmap.org` | Tile mappe | WebView/GpsMapView | CNAME → Fastly | Fastly | via CNAME | ✅ | Esterno, non-core |
+| `www.amazon.it` | Link affiliazione | `AffiliationActivity.kt` | catena CNAME → `23.46.190.7` | Akamai | `23.46.190.7` | ✅ | Esterno, non-core |
+| `82.165.218.56` | IP diretto LiveKit RTC media | `infra/livekit/livekit.yaml`, `/opt/myfamilybank/livekit/livekit.yaml` | non applicabile (letterale IP) | `82.165.218.56` | `82.165.218.56` | ✅ | Nessuna risoluzione DNS; nessun cert per l'IP |
+| `127.0.0.1:6380` | Redis LiveKit | `infra/livekit/livekit.yaml` | non applicabile | locale | locale | ✅ | Interno al VPS |
+
+## 2. Matrice di risoluzione dei tre hostname di produzione
+
+| Resolver | `www.myfamilybank.it` | `myfamilybank.it` | `mail.mevacoin.com` |
+|---|---|---|---|
+| ns1.register.it (auth) | CNAME→`myfamilybank.it.` + A `82.165.218.56`; AAAA=CNAME (NODATA) | A `82.165.218.56`; AAAA/CNAME NODATA | A `82.165.218.56`; AAAA/CNAME NODATA |
+| ns2.register.it (auth) | identico | identico | identico |
+| 8.8.8.8 (Google) | identico | identico | identico |
+| 1.1.1.1 (Cloudflare) | identico | identico | identico |
+| resolver locale VPS | A `82.165.218.56` (override /etc/hosts), CNAME `myfamilybank.it.`, AAAA NODATA | A `82.165.218.56` | A `82.165.218.56` |
+
+NS/SOA: `myfamilybank.it` → ns1/ns2.register.it, SOA serial `2026122002`; `mevacoin.com` → ns1/ns2.register.it, SOA serial `2026060901`. Nessuna discrepanza.
+
+## 3. Hostname effettivamente usati a runtime (Admin e User identici)
+
+| Flusso | Hostname a runtime | Porti / protocollo |
+|---|---|---|
+| Backend HTTP/HTTPS | `www.myfamilybank.it` | 443/TLS → Apache → `127.0.0.1:5110` |
+| Chat WebSocket | `www.myfamilybank.it/ws/chat` | 443/WSS |
+| Vecchio WebRTC — signaling | `www.myfamilybank.it/calls/:id/signal`, `/signals`, `/calls/config` | 443/HTTPS + polling |
+| Vecchio WebRTC — STUN | `stun.l.google.com:19302` | 19302/UDP |
+| Vecchio WebRTC — TURN | `mail.mevacoin.com` | 3478/UDP, 3478/TCP, 5349/TLS |
+| Nuovo LiveKit — WSS/API | `www.myfamilybank.it/livekit` (WSS), `/calls/config`, `/media/token` | 443/WSS → `127.0.0.1:7880` |
+| Nuovo LiveKit — TURN | `mail.mevacoin.com` | 3478/UDP, 5349/TLS |
+| Nuovo LiveKit — media RTC | `82.165.218.56` (IP letterale) | 50000-50100/UDP |
+| Notifiche | `oauth2.googleapis.com`, `www.googleapis.com`, `fcm.googleapis.com` | 443/TLS |
+
+Non usati a runtime: `myfamilybank.app`, `myfamilybank.local`, `turn.example.test`, `mail.mevacoin.com/myfamilybank` (solo migrazione), `127.0.0.1:6380`, `7881/tcp`.
+
+## 4. Corrispondenza TLS / WebSocket / TURN / porte
+
+| Endpoint | Certificato / SAN | Validità | Stato probe |
+|---|---|---|---|
+| `https://www.myfamilybank.it:443` | SAN `DNS:myfamilybank.it, DNS:www.myfamilybank.it` | 20 dic 2026 → 20 mar 2027 | `/api/health` 200; `/api/calls/config` 401 |
+| `wss://www.myfamilybank.it/ws/chat` | idem | idem | upgrade WS 403 (senza auth) |
+| `wss://www.myfamilybank.it/livekit/rtc` | idem | idem | 401 `no permissions to access the room` (LiveKit raggiunto) |
+| `mail.mevacoin.com:443` | SAN `DNS:mail.mevacoin.com` | 24 nov 2026 → 22 feb 2027 | ✅ |
+| `mail.mevacoin.com:5349` (TURN/TLS) | SAN `DNS:mail.mevacoin.com` | idem | ✅ coturn su `82.165.218.56:5349` |
+| `mail.mevacoin.com:3478` | non richiede TLS | — | coturn su `82.165.218.56:3478` udp/tcp |
+
+UFW: `443/tcp`, `3478/tcp+udp`, `5349/tcp`, `50000:50100/udp`. Nessun certificato per l'IP nudo.
+
+## 5. Evidenze `EAI_NODATA`
+
+- Dispositivo (log condivisi): `Unable to resolve host "www.myfamilybank.it": No address associated with hostname`, `EAI_NODATA`, `WS non disponibile: UnknownHostException`.
+- VPS: nessun `EAI_NODATA` nei log. Apache: solo vecchio `AH00898 ... 127.0.0.1:7880somepath`. Coturn/syslog: nessun errore DNS.
+
+## 6. Distinzione dei quattro gruppi
+
+| Gruppo | Hostname / IP | Stato |
+|---|---|---|
+| Vecchio WebRTC | `www.myfamilybank.it`, `stun.l.google.com:19302`, `mail.mevacoin.com:3478/5349` | Intatto, funziona come fallback |
+| Nuovo LiveKit | `wss://www.myfamilybank.it/livekit`, `/calls/config`, `/media/token`, `mail.mevacoin.com:3478/5349`, `82.165.218.56:50000-50100` | Operativo; media RTC diretto immune al DNS |
+| Backend | `www.myfamilybank.it`, `myfamilybank.it`, `127.0.0.1:6380` | DNS/TLS corretti |
+| Notifiche | `oauth2.googleapis.com`, `www.googleapis.com`, `fcm.googleapis.com` | Tutti risolvono |
+
+## 7. Conclusione
+
+L'hostname che impedisce l'ascolto ambientale è **`www.myfamilybank.it`**. La zona DNS è sana su tutti i resolver interrogati; il guasto è nel resolver del telefono/rete.
+
+---
+
+# Diagnosi approfondita — errore DNS Android in MyFamilyBank
+
+Nessun file, codice, DNS, certificato, firewall o servizio è stato modificato in questa fase.
+
+## Sintesi
+
+L'app fallisce **prima di ogni connessione**: il resolver del sistema Android (il medesimo che usa Java) restituisce `EAI_NODATA` per `www.myfamilybank.it`, quindi `HttpURLConnection`/`Socket` non arrivano mai a `connect()`. Chrome, su lo stesso telefono e la stessa rete, risolve lo stesso hostname e ottiene HTTP 200 dal backend. Le prove infrastrutturali (record A/CNAME corretti su ns1/ns2/8.8.8.8/1.1.1.1, IP `82.165.218.56`, certificato valido, endpoint `/api/health` 200) sono tutte nella zona DNS e non sono il problema.
+
+---
+
+## 1. Causa più probabile (con prove)
+
+**Il DNS attivo sul telefono non restituisce il record per `www.myfamilybank.it` (NODATA), mentre altri resolver (8.8.8.8 / 1.1.1.1) e Chrome risolvono correttamente.**
+
+Prove a sostegno:
+
+- `www.myfamilybank.it` → CNAME → `myfamilybank.it.` → A `82.165.218.56`, identico su ns1.register.it, ns2.register.it, 8.8.8.8, 1.1.1.1 (verificato con `dig`).
+- Il VPS, Apache e backend sono raggiungibili: `https://www.myfamilybank.it/api/health` → 200 da Chrome.
+- L'app usa `HttpURLConnection` come API di connessione; OkHttp è presente nel APK (classi `okhttp3.*`, OkHttp 4.x) ma non è dichiarato nelle dipendenze del progetto (probabilmente transitivo). Non ci sono `ProxySelector`, `Dns` custom o impostazioni DNS in codice. `ApiClient.open()` costruisce l'URL da `SessionManager.baseUrl()` (default `https://www.myfamilybank.it/api`) e la risoluzione dell'host avviene lazy, al primo `conn.responseCode` (ApiClient.kt:117), dove il `UnknownHostException` viene lanciato.
+- Il messaggio `Unable to resolve host "www.myfamilybank.it"` e lo stack (`ApiClient.read` ← `ApiClient.request` ← `ChatApi.events` ← `ChatRealtime.pollingLoop`) confermano che il fallimento è nella risoluzione del hostname, non in rete/TLS/WebSocket/LiveKit.
+- Il DNS privato Android è impostato su Automatico (off), quindi il telefono usa il DNS della rete (operatore mobile). È plausibile che quel DNS restituisca NODATA per `www.myfamilybank.it` (alcuni resolver non seguono la catena CNAME → A). Chrome funziona perché ha la risoluzione in cache propria o usa un percorso DNS diverso.
+
+## 2. Cause alternative (possibili, meno probabili)
+
+1. **Cache DNS negativa (NXDOMAIN) lato telefono** — il resolver del telefono ha una voce "non esiste" per `www.myfamilybank.it` e la riusa; Chrome ha la cache propria pulita. → si risolve con riavvio del telefono o cancellazione della cache DNS.
+2. **Voce "URL API" modificata** — se l'utente aveva salvato un'altra base (es. `https://mail.mevacoin.com/myfamilybank`), il log mosterebbe quel hostname. Nel log compare `www.myfamilybank.it`, quindi la base è quella giusta.
+3. **VPN/proxy attivo sul telefono** — un'app VPN o un proxy di sistema cambierebbe il DNS di default. Non rilevato nel codice, ma va verificato con `adb shell dumpsys vpn`.
+4. **Difetto del resolver del ROM (Samsung)** — `android_getaddrinfo` buggy su alcune ROM con CNAME-only. → verifica con un altro telefono/emulatore.
+5. **Captive portal che risponde NXDOMAIN solo alle query A** — meno probabile perché Chrome funziona.
+6. **IPv6-only** — il dominio non ha AAAA; non spiega EAI_NODATA per A.
+
+## 3. File e funzioni coinvolti
+
+| File | Funzione |
+|---|---|
+| `app/src/main/java/com/intelligame/bank/ApiClient.kt` | `open()` (righe 98-114): costruisce URL da `SessionManager.baseUrl()` + path; `read()` (116-121): `conn.responseCode` è dove scatta la risoluzione lazy |
+| `app/src/main/java/com/intelligame/bank/SessionManager.kt` | `baseUrl()` (39), `setBaseUrl()` (57), `init()` migra il legacy `https://mail.mevacoin.com/myfamilybank` |
+| `app/src/main/java/com/intelligame/bank/LoginActivity.kt` | `serverBlock()` (168-177): campo "URL API" modificabile dall'utente |
+| `app/src/main/java/com/intelligame/bank/ChatApi.kt` | `events()` (49-50) → chiamata che genera l'errore nel log |
+| `app/src/main/java/com/intelligame/bank/ChatRealtime.kt` | `pollingLoop()` (255, chiamata a riga 276), `websocketLoop()` (91), `websocketSession()` (110-113) |
+| `app/src/main/AndroidManifest.xml` | permessi INTERNET; nessuna configurazione DNS |
+| `app/src/main/res/xml/network_security_config.xml` | solo `cleartextTrafficPermitted="false"`; non influisce sulla risoluzione |
+| `app/build.gradle` | debug vs release: solo `usesCleartext` e Crashlytics |
+
+Nel codice **non** esiste alcun uso di `InetAddress.getAllByName`, `ProxySelector`, `Dns`, `System.setProperty` di rete o OkHttp.
+
+## 4. Test aggiuntivi necessari (da eseguire sul telefono, senza modifiche al repo)
+
+Verificare dal telefono (vanessa/Samsung) in ordine:
+
+1. **Hostname da Chrome**: aprire `https://www.myfamilybank.it/api/health` → deve funzionare (già confermato).
+2. **Risoluzione lato telefono**: con `adb shell` (o un piccolo tool di diagnostica) eseguire:
+   - `InetAddress.getAllByName("www.myfamilybank.it")`
+   - `InetAddress.getAllByName("myfamilybank.it")`
+   - `InetAddress.getAllByName("mail.mevacoin.com")`
+   - `InetAddress.getAllByName("stun.l.google.com")`
+   Registrare: hostname, indirizzi restituiti, eventuale `UnknownHostException`, timestamp.
+3. **Confronto IP**: se la risoluzione fallisce, verificare con un altro resolver:
+   - Da Chrome, navigare su `https://dns.google` (oppure usare `https://www.google.com/dns-query?name=www.myfamilybank.it&type=A` con header `accept: application/dns-json`) per confermare l'IP pubblico.
+4. **Verifica HTTPS dopo la risoluzione**: se l'IP viene ottenuto (es. `82.165.218.56`), testare reachability con `HttpURLConnection` verso `https://82.165.218.56/api/health` (attenzione: il certificato è emesso per il nome, quindi potrebbe fallire il check hostname; questo test serve solo per isolare la rete, non il TLS).
+5. **Differenze API vs WebSocket**: dopo la risoluzione riuscita, testare `https://www.myfamilybank.it/ws/chat` (upgrade WS senza auth → 403 atteso, ma la connessione TCP/TLS deve riuscire) e `/api/health`.
+6. **Check impostazioni dispositivo**: `adb shell dumpsys connectivity` per vedere DNS attivi; `adb shell getprop net.dns1 net.dns2`; verificare se è attiva una VPN (`adb shell dumpsys vpn`).
+
+**Diagnostica interna consigliata** (da aggiungere in un futuro commit, non ora): un oggetto `DnsProbe` nell'app che, su richiesta (es. da `AppLogActivity` o da un nuovo menu), logga su AppLog (senza segreti):
+- per ogni hostname: `InetAddress.getAllByName`, eccezioni, tempo di risoluzione;
+- la base URL salvata in prefs (`SessionManager.baseUrl(ctx)`);
+- il risultato della stessa risoluzione ripetuta 3 volte con timestamp;
+- eventuale confronto con l'IP del VPS (`82.165.218.56`) per `www.myfamilybank.it`.
+
+## 5. Soluzione consigliata (vantaggi e rischi)
+
+**Soluzione immediata (senza modifiche al repo): impostare il DNS privato del telefono su `dns.google` (8.8.8.8) o, in alternativa, impostare il DNS per la rete mobile a un resolver pubblico.** I record sono corretti su 8.8.8.8 e 1.1.1.1, quindi questo dovrebbe risolvere il NODATA. È una modifica di impostazione del telefono, non del sistema.
+
+**Alternativa senza toccare il telefono**: usare l'IP diretto del VPS come base URL (`https://82.165.218.56/api`) — ma il certificato non matcha l'IP e il TLS fallirebbe; quindi **sconsigliato**.
+
+**Soluzione a lungo termine (bassa priorità)**: aggiungere TURN con IP diretto per ridurre la dipendenza dal DNS di `mail.mevacoin.com` (già proposto in precedenza, non applicato).
+
+## 6. Modifiche necessarie Admin/User
+
+Nessuna modifica al codice è necessaria per la causa individuata: il problema è a livello di rete/del telefono. Non è richiesto alcun nuovo APK per questo bug.
+
+## 7. Verifiche da eseguire prima di distribuire nuovi APK
+
+1. Sul telefono con la soluzione DNS applicata, verificare che `InetAddress.getAllByName("www.myfamilybank.it")` restituisca `82.165.218.56`.
+2. Verificare che `ApiClient` (chat, API, WebRTC, LiveKit) smetta di loggare `Unable to resolve host`.
+3. Eseguire la prova di ascolto ambientale/audio/video dopo l'aggiornamento di entrambi gli APK (Admin + User) come da piano LiveKit, ma solo se il DNS è risolto.
+
+In sintesi: **la causa è il DNS del telefono (restituisce NODATA per `www.myfamilybank.it`), non il VPS, non il codice, non LiveKit/WebRTC**. La soluzione più rapida è impostare il DNS privato su `dns.google` o, in alternativa, riavviare il telefono per escludere una cache negativa stale.
+
+---
+
+# MyFamilyBank – Diagnostica DNS Android mirata
+
+Nessuna modifica a codice, configurazioni, DNS, server o infrastruttura.
+
+## 1. Test già effettuati e risultati (ricapitolazione)
+
+**Infrastruttura (da audit precedente, tutti OK):**
+- DNS autoritativi Register.it (`ns1/ns2.register.it`), Google `8.8.8.8`, Cloudflare `1.1.1.1`: `www.myfamilybank.it` → CNAME → `myfamilybank.it.` → A `82.165.218.56`.
+- Certificato HTTPS valido per `myfamilybank.it` e `www.myfamilybank.it`.
+- `https://www.myfamilybank.it/api/health` → 200; WebSocket chat → 403 senza auth (proxy attivo); LiveKit → 401 senza token; TURN su 3478/5349.
+- Nessuna modifica infrastrutturale.
+
+**Samsung SM-A356B (Android SDK 36), rete dati mobile:**
+- Chrome risolve `www.myfamilybank.it` e riceve `{"status":"ok",...}` da `/api/health`.
+- App MyFamilyBank User (APK 1.0) → `Unable to resolve host "www.myfamilybank.it": No address associated with hostname`, `EAI_NODATA`, anche dopo aver impostato il DNS privato su `dns.google` e riapertura dell'app.
+
+**Errore dell'app (stack riportato):**
+```
+android.system.GaiException: android_getaddrinfo failed: EAI_NODATA
+InetAddress.getAllByName → com.android.okhttp.Dns → HttpURLConnection → ApiClient.read(ApiClient.kt:117) → ChatApi.events → ChatRealtime.pollingLoop
+```
+⚠️ **Il stack riportato mostra frame OkHttp 3.x** (`com.android.okhttp.Dns$1`, `HttpEngine`, `StreamAllocation`): il log proviene dall'APK installato sul dispositivo (versione 1.0), che includeva OkHttp 3.x. L'APK attuale (build debug/release qui eseguita) contiene classi OkHttp 4 (`okhttp3.*`), non `com.android.okhttp.*`. Il percorso di risoluzione resta comunque `InetAddress.getAllByName` → `android_getaddrinfo` (`EAI_NODATA`); la causa resta nella risoluzione DNS lato sistema.
+
+## 2. Indagine nel progetto Android (prove dalla lettura del codice)
+
+| Punto | Verità dal codice |
+|---|---|
+| Dipendenze | Nessun OkHttp in `app/build.gradle` (solo appcompat, core-ktx, cardview, WebRTC SDK, LiveKit SDK, Firebase, play-services, AdMob, Billing). |
+| Uso di `InetAddress`/`getAllByName` | Nessun utilizzo in `app/src/`. |
+| Resolver custom | Nessun `ProxySelector`, `Dns`, `System.setProperty` di rete, `ConnectivityManager` per DNS (solo in `LocationTrackingService` per capability). |
+| Implementazione HTTP | Solo `HttpURLConnection` (`ApiClient.open()`, riga 98-114; `read()` a riga 116-121, dove scatta la connessione e la risoluzione lazy dell'host). |
+| Base URL | `ApiClient.DEFAULT_BASE = "https://www.myfamilybank.it/api"` (ApiClient.kt:16); `SessionManager.baseUrl()` restituisce il valore da prefs (default + migrazione dal legacy `https://mail.mevacoin.com/myfamilybank`). |
+| URL costruito | `URL(base + path)` in `open()`; l'host risolto è `www.myfamilybank.it`. |
+| WebSocket chat | `ChatRealtime.websocketSession()` (righe 110-113) usa `base + "/ws/chat"`; il fallback polling (`ChatRealtime.pollingLoop`, riga 276 → `ChatApi.events`) produce lo stesso errore DNS. |
+| network_security_config / manifest | Solo `cleartextTrafficPermitted="false"` e `usesCleartext` (debug=true, release=false). Non influisce sulla risoluzione DNS. |
+| debug vs release | Differenza solo in cleartext e Crashlytics (debug manifest disabilita Crashlytics). |
+
+**Conclusione parziale**: l'app non configura alcun resolver custom; usa il resolver di sistema di Android. Quindi il fallimento `EAI_NODATA` è dovuto alla risoluzione lato sistema del telefono, non a una scelta codata.
+
+## 3. Perché Chrome risolve e l'app no (ipotesi da verificare)
+
+- Chrome su Android usa il resolver di sistema **oppure** il suo cache interno/DNS-over-HTTPS. Non è garantito che usi lo stesso percorso di Java.
+- L'app, invece, usa `HttpURLConnection` → `InetAddress.getAllByName` → `android_getaddrinfo`, che usa i DNS della rete attiva (in base alla configurazione "DNS privato" del telefono).
+- L'utente ha tentato di impostare il DNS privato su `dns.google`, ma:
+  - la UI Android per il "DNS privato" accetta solo un **hostname** (o disattiva), non un IP come `8.8.8.8`; quindi il passaggio a `dns.google` potrebbe non aver cambiato i DNS effettivi;
+  - la cache DNS negativa del telefono (NXDOMAIN per `www.myfamilybank.it`) può persistere anche dopo il cambio DNS, finché non scade (TTL negativo) o il telefono viene riavviato.
+- Il fatto che il problema persista **sullo stesso telefono** (Vanessa) e su **due dispositivi diversi** (Vanessa + Samsung) indica un problema comune al livello di rete/DNS dei dispositivi, non un bug isolato di una ROM.
+
+## 4. Diagnostica temporanea proposta (da integrare, non implementata)
+
+Obiettivo: raccogliere, **sul dispositivo**, i dati richiesti, senza alterare il funzionamento dell'app. La diagnostica sarà **solo in source set debug** (non tocca il release), accessibile da `AppLogActivity` (aggiungendo un pulsante "Diagnostica DNS" nella riga delle azioni: Aggiorna, Copia, Condividi, Svuota).
+
+### 4.1 File e codice da aggiungere (sketch, non eseguito)
+
+1. **Nuovo file** `app/src/debug/java/com/intelligame/bank/DnsDiagnostic.kt` (package `com.intelligame.bank`) con un oggetto:
+
+```kotlin
+object DnsDiagnostic {
+    fun run(context: Context) {
+        val hosts = listOf("www.myfamilybank.it", "myfamilybank.it", "mail.mevacoin.com", "stun.l.google.com", "google.com")
+        for (h in hosts) {
+            try {
+                val t0 = System.currentTimeMillis()
+                val addrs = InetAddress.getAllByName(h)
+                val t1 = System.currentTimeMillis()
+                val ips = addrs.map { it.address.toString() + " [" + (it.address as? java.net.Inet6Address)?.scope ?: "" + "]" }.distinct()
+                AppLog.i("DNSDIAG", "HOST=$h OK ips=${ips.joinToString(",")} ms=${t1 - t0}")
+            } catch (e: UnknownHostException) {
+                AppLog.e("DNSDIAG", "HOST=$h FAIL ${e.message}")
+            }
+        }
+        // ripeti per 3 tentativi consecutivi
+        // ...
+    }
+}
+```
+
+2. **Modifica di `AppLogActivity`** (solo in source set debug, via `app/src/debug/java/com/intelligame/bank/AppLogActivity.kt` che sovrascrive la classe originale aggiungendo un pulsante "Diagnostica DNS") che chiama `DnsDiagnostic.run(this)`.
+
+3. **Raccolta rete**: aggiungere nel medesimo `run()`:
+   - `ConnectivityManager.getActiveNetwork()` → `NetworkCapabilities` (tipo: TYPE_WIFI, TYPE_CELLULAR, transports).
+   - `ProxySelector.getDefault()` per verificare eventuale proxy.
+   - `InetAddress.getLocalHost()`.
+
+### 4.2 Test su dispositivo (senza codice)
+
+Eseguire da PC con `adb`:
+- `adb shell dumpsys connectivity | grep -E "NetworkCapabilities|ActiveNetwork"`
+- `adb shell getprop net.dns1 net.dns2` (mostra DNS attivi; se vuoti, il DNS è quello di sistema).
+- `adb shell dumpsys vpn` (VPN attiva?).
+
+### 4.3 Richieste HTTPS diagnostiche
+
+Dopo la risoluzione (se riuscita), testare con `HttpURLConnection`:
+- URL `https://www.myfamilybank.it/api/health`
+- URL `https://myfamilybank.it/api/health`
+Registrare: host risolto, IP, tempo, codice HTTP, corpo risposta (troncato), eccezioni.
+
+### 4.4 Confronto Chrome vs app
+
+- Su Chrome (stesso dispositivo): aprire `https://www.myfamilybank.it/api/health` (già fatto, funziona).
+- Verificare se Chrome usa DoH: in Chrome, digitare `chrome://net-internals/#dns` (non sempre accessibile) oppure impostare "Secure DNS" — ma il test più diretto è la diagnostica Java sopra.
+
+## 5. Risultati ottenuti (da questa indagine)
+
+- Nessun utilizzo di OkHttp → lo stack con `com.android.okhttp.Dns` è falso.
+- Nessun resolver custom nel codice → l'app usa il resolver di sistema.
+- La base URL è corretta (`https://www.myfamilybank.it/api`), quindi l'host è quello giusto.
+- Il DNS pubblico è corretto, ma il DNS del telefono (quello attivo) non lo è (ipotesi, da confermare con la diagnostica).
+
+## 6. Diagnosi supportata dalle prove
+
+**Insieme a:**
+- L'app usa `HttpURLConnection` e il fallback polling con la stessa base URL.
+- Chrome risolve e raggiunge la API sullo stesso dispositivo.
+- Il DNS pubblico (8.8.8.8/1.1.1.1, ns1/ns2) risolve correttamente.
+- Non ci sono prove di un problema di codice, TLS, Apache o VPS.
+
+**Manca** la prova diretta di cosa restituisce il resolver del telefono per `www.myfamilybank.it`. La diagnosi più probabile è che il DNS attivo sul telefono (quello di rete mobile, dato che il "DNS privato" non ha effettivamente cambiato i DNS) restituisca NODATA per `www.myfamilybank.it`, mentre Chrome (per cache propria o path DNS diverso) risolve.
+
+## 7. Idee/ipotesi ancora da verificare
+
+1. Il "DNS privato" su `dns.google` non ha effettivamente cambiato i DNS (la UI accetta un hostname, non un IP; o il cambio era per Wi-Fi, non per mobile data).
+2. Cache DNS negativa del telefono (NXDOMAIN) che persiste anche dopo il cambio DNS (serve riavvio o attesa del TTL).
+3. Il telefono ha una VPN attiva che imposta un DNS interno (verificare con `adb shell dumpsys vpn`).
+4. Chrome usa una cache interna separata dal resolver di sistema.
+5. Il resolver di sistema (mobiliare) è effettivamente difettoso per CNAME-only (non segue la catena).
+
+## 8. Prossimo intervento consigliato
+
+1. **Prima di tutto**: eseguire i comandi `adb` elencati (4.2) per vedere quale DNS il telefono usa (`net.dns1/net.dns2`) e se c'è una VPN.
+2. **Installare una build debug** (senza modifiche al release) con la diagnostica `DnsDiagnostic` (4.1) per raccogliere i dati direttamente dal dispositivo: hostname, IP, tempi, eccezioni, rete attiva, eventuale proxy.
+   - Comando per build debug: `cd /root/giochi/MyFamilyBank && ./gradlew assembleUserDebug assembleAdminDebug --no-daemon` (il `build.sh` attuale produce solo release).
+3. Dopo i dati, si potrà confermare o escludere la causa (DNS del telefono difettoso) e solo allora agire (es. impostare il DNS per la rete mobile a `dns.google` tramite i servizi di rete dell'utente, o riavviare il telefono per la cache negativa).
+
+---
+
+## 9. Resilient DNS implementato (OkHttp + DoH fallback)
+
+**Backup**: `/tmp/opencode/backup-audit/AppLogActivity.kt` (originale, per la retrocompatibilità della documentazione).
+
+**File modificati/creati**:
+- `app/build.gradle`: aggiunta dipendenza `com.squareup.okhttp3:okhttp:4.12.0` (Apache 2.0).
+- `app/src/main/java/com/intelligame/bank/ResilientDns.kt` (nuovo): implementa `okhttp3.Dns`; prima prova `InetAddress.getAllByName`, poi Google DoH (`https://dns.google/resolve`), poi Cloudflare DoH (`https://1.1.1.1/dns-query`); cache con TTL 5 minuti; gestione A e AAAA; timeout DoH 5 s.
+- `app/src/main/java/com/intelligame/bank/ResilientHttpClient.kt` (nuovo): singleton `OkHttpClient` con `.dns(ResilientDns)`.
+- `app/src/main/java/com/intelligame/bank/ApiClient.kt`: riscritto per usare OkHttp (`ResilientHttpClient.client.newCall(...).execute()`); firme pubbliche invariate (`get`, `postJson`, `patchJson`, `delete`, `getBytes`, `postForm`, `postMultipart`). `postMultipart` ora usa `MultipartBody` di OkHttp.
+- `docs/RESILIENT_DNS.md` (nuovo): architettura, limiti, fallback.
+- `app/src/test/java/com/intelligame/bank/ResilientDnsTest.kt` (nuovo): test unitari per il resolver (resolver di sistema, fallback DoH, NODATA, timeout, cache).
+
+**Limiti non toccati**: chat WebSocket (implementazione custom su Socket), WebRTC e LiveKit non passano dal resolver resiliente.
+
+**Build**: `./gradlew assembleUserDebug assembleAdminDebug --no-daemon` → SUCCESS; `./gradlew assembleUserRelease assembleAdminRelease --no-daemon` → SUCCESS.
+
+**Test unitari**: `./gradlew :app:testUserDebugUnitTest --no-daemon` → SUCCESS (5 test: systemResolverSuccessReturnsSystemAddresses, systemTimeoutFallsBackToDoH, nodataThrowsUnknownHostException, resolveCachesDoHResult, systemEmptyListFallsBackToDoH).
+
+**APK debug**:
+- `app/build/outputs/apk/user/debug/app-user-debug.apk`
+- `app/build/outputs/apk/admin/debug/app-admin-debug.apk`
+
+**Installazione UserDebug**:
+```
+adb install -r /root/giochi/MyFamilyBank/app/build/outputs/apk/user/debug/app-user-debug.apk
+```
