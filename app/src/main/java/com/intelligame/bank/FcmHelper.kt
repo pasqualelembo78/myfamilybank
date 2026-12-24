@@ -13,6 +13,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.appcompat.app.AppCompatActivity
 import com.google.firebase.messaging.FirebaseMessaging
+import org.json.JSONObject
 import kotlin.concurrent.thread
 
 object FcmHelper {
@@ -35,10 +36,8 @@ object FcmHelper {
         if (!BuildConfig.FCM_ENABLED || token.isBlank() || !SessionManager.isLoggedIn(context)) return
         thread {
             try {
-                ApiClient.postForm(context.applicationContext, "/devices/register", mapOf(
-                    "token" to token,
-                    "platform" to "android"
-                ))
+                ApiClient.postJson(context.applicationContext, "/devices/register",
+                    JSONObject().put("token", token).put("platform", "android"))
             } catch (_: Exception) {
             }
         }

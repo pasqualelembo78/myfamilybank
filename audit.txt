@@ -335,6 +335,10 @@ Registrare: host risolto, IP, tempo, codice HTTP, corpo risposta (troncato), ecc
 
 **Riduzione dimensione APK**: aggiunti `packagingOptions.excludes` per `lib/x86/**`, `lib/x86_64/**`, `lib/mips/**`, `lib/mips64/**` (solo arm64-v8a e armeabi-v7a restano). L'APK release è passata da ~104 MB a ~48 MB.
 
+**Fix 422 `/devices/register`**: `FcmHelper.sendToken` ora invia JSON (`ApiClient.postJson` con `token` e `platform`), coerente con il modello backend `DeviceTokenIn`; prima usava `postForm` (urlencoded) e il backend rispondeva 422.
+
+**Timeout rete**: `ResilientHttpClient` configura `connectTimeout=10s`, `readTimeout=15s`, `writeTimeout=15s`, `retryOnConnectionFailure=true` (stessi valori del precedente ApiClient basato su HttpURLConnection).
+
 **Build**: `./gradlew assembleUserDebug assembleAdminDebug --no-daemon` → SUCCESS; `./gradlew assembleUserRelease assembleAdminRelease --no-daemon` → SUCCESS.
 
 **Test unitari**: `./gradlew :app:testUserDebugUnitTest --no-daemon` → SUCCESS (5 test: systemResolverSuccessReturnsSystemAddresses, systemTimeoutFallsBackToDoH, nodataThrowsUnknownHostException, resolveCachesDoHResult, systemEmptyListFallsBackToDoH).
