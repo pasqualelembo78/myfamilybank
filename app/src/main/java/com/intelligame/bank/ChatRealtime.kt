@@ -9,6 +9,7 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
 import java.nio.charset.StandardCharsets
@@ -29,6 +30,7 @@ object ChatRealtime {
     private const val PREFS = "myfamilybank_chat"
     private const val REQ_PING_MS = 20_000L
     private const val POLL_MS = 5_000L
+    private const val CONNECT_TIMEOUT_MS = 10_000
 
     private val handler = Handler(Looper.getMainLooper())
     private val listeners = java.util.concurrent.CopyOnWriteArrayList<(JSONObject) -> Unit>()
@@ -105,6 +107,29 @@ object ChatRealtime {
         }
     }
 
+    // Apre il socket TCP verso uno degli indirizzi risolti da ResilientDns
+    // (resolver di sistema + fallback DoH Google/Cloudflare). Per TLS usa
+    // l'hostname per SNI e verifica del certificato.
+    private fun openSocket(host: String, port: Int, secure: Boolean): Socket {
+        val addresses = ResilientDns.lookup(host)
+        var lastError: Exception? = null
+        for (addr in addresses) {
+            val plain = Socket()
+            try {
+                plain.connect(InetSocketAddress(addr, port), CONNECT_TIMEOUT_MS)
+                if (secure) {
+                    return (SSLSocketFactory.getDefault() as SSLSocketFactory)
+                        .createSocket(plain, host, port, true) as SSLSocket
+                }
+                return plain
+            } catch (e: Exception) {
+                lastError = e
+                try { plain.close() } catch (_: Exception) {}
+            }
+        }
+        throw lastError ?: IOException("Nessun indirizzo per $host")
+    }
+
     private fun websocketSession(): Boolean {
         val ctx = appContext ?: return false
         val base = SessionManager.baseUrl(ctx).trim()
@@ -113,9 +138,7 @@ object ChatRealtime {
         val uri = URI.create(base.trimEnd('/') + "/ws/chat")
         val host = uri.host ?: return false
         val port = if (uri.port > 0) uri.port else if (secure) 443 else 80
-        val raw = if (secure) {
-            (SSLSocketFactory.getDefault() as SSLSocketFactory).createSocket(host, port)
-        } else Socket(host, port)
+        val raw = openSocket(host, port, secure)
         raw.soTimeout = REQ_PING_MS.toInt() + 10_000
         if (secure && raw is SSLSocket) {
             raw.startHandshake()

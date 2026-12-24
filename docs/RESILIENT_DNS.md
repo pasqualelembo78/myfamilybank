@@ -43,13 +43,21 @@ ResilientDns.lookup(host)
   (`get`, `postJson`, `patchJson`, `delete`, `getBytes`, `postForm`,
   `postMultipart`). `postMultipart` ora usa `MultipartBody` di OkHttp.
 
-## Limiti (non modificati)
+## Integrazione completa (tutti i client di rete)
 
-- La chat WebSocket (implementazione custom su `Socket`) e i client nativi
-  WebRTC/LiveKit **non** passano dal resolver resiliente: non sono stati
-  modificati. Documentazione dei limiti in `docs/LIVEKIT_SETUP.md`.
-- Nessun IP hardcoded per i nomi di dominio; i nomi vengono risolti via
-  DNS pubblico/doH solo come fallback quando il resolver di sistema fallisce.
+- **ApiClient / HTTP**: `ResilientHttpClient.client` (OkHttp con `.dns(ResilientDns)`).
+- **LiveKit**: `LiveKit.create(..., overrides = LiveKitOverrides(okHttpClient = ResilientHttpClient.client))`
+  in `LiveKitMediaSession`: il WebSocket di signaling e le chiamate HTTP della SDK LiveKit
+  usano `ResilientDns` (prima resolver di sistema, poi DoH Google/Cloudflare).
+- **Chat WebSocket custom** (`ChatRealtime.kt`): risolve l'host con `ResilientDns.lookup(host)`
+  e apre il socket TCP sull'indirizzo risolto, mantenendo SNI e verifica del certificato
+  sull'hostname (nessun downgrade TLS, nessun IP hardcoded).
+
+## Limiti residui
+
+- Il fallback **WebRTC nativo** (`org.webrtc`, attivabile con `MEDIA_ENGINE=webrtc`) usa il
+  proprio stack di rete per ICE/TURN e non passa dal resolver resiliente.
+- **FCM, AdMob, Google Play Services** sono SDK di terze parti e usano il DNS di sistema.
 
 ## Build
 

@@ -2,6 +2,7 @@ package com.intelligame.bank
 
 import android.content.Context
 import io.livekit.android.LiveKit
+import io.livekit.android.LiveKitOverrides
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.room.Room
 import io.livekit.android.room.track.LocalVideoTrack
@@ -69,7 +70,10 @@ object LiveKitMediaSession {
             try {
                 LiveKit.loggingLevel = LoggingLevel.INFO
                 LiveKit.logger = LiveKitLogger
-                val r = LiveKit.create(context.applicationContext)
+                val r = LiveKit.create(
+                    context.applicationContext,
+                    overrides = LiveKitOverrides(okHttpClient = ResilientHttpClient.client)
+                )
                 room = r
                 eventsJob = scope.launch { collectEvents(r) }
 

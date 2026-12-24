@@ -331,7 +331,7 @@ Registrare: host risolto, IP, tempo, codice HTTP, corpo risposta (troncato), ecc
 - `docs/RESILIENT_DNS.md` (nuovo): architettura, limiti, fallback.
 - `app/src/test/java/com/intelligame/bank/ResilientDnsTest.kt` (nuovo): test unitari per il resolver (resolver di sistema, fallback DoH, NODATA, timeout, cache).
 
-**Limiti non toccati**: chat WebSocket (implementazione custom su Socket), WebRTC e LiveKit non passano dal resolver resiliente.
+**Integrazione rete**: ApiClient (OkHttp), LiveKit (via `LiveKitOverrides(okHttpClient = ResilientHttpClient.client)`), chat WebSocket custom (`ChatRealtime` risolve con `ResilientDns.lookup` e usa l'indirizzo risolto con SNI/verifica hostname). Limite residuo: fallback WebRTC nativo (`org.webrtc`) e SDK terze parti (FCM/AdMob).
 
 **Riduzione dimensione APK**: aggiunti `packagingOptions.excludes` per `lib/x86/**`, `lib/x86_64/**`, `lib/mips/**`, `lib/mips64/**` (solo arm64-v8a e armeabi-v7a restano). L'APK release è passata da ~104 MB a ~48 MB.
 
