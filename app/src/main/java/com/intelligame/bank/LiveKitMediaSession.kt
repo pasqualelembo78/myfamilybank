@@ -5,7 +5,9 @@ import io.livekit.android.LiveKit
 import io.livekit.android.LiveKitOverrides
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.room.Room
+import io.livekit.android.room.participant.LocalParticipant
 import io.livekit.android.room.track.LocalVideoTrack
+import io.livekit.android.room.track.Track
 import io.livekit.android.room.track.VideoTrack
 import io.livekit.android.util.LoggingLevel
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +43,9 @@ object LiveKitMediaSession {
     var ended = false
     var connected = false
     var reconnecting = false
+    var localAudioPublished = false
     var remoteAudioReceived = false
+    var roomName: String = ""
     var audioMuted = false
     var videoHidden = false
     var error: String? = null
@@ -50,6 +54,7 @@ object LiveKitMediaSession {
 
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var eventsJob: Job? = null
+    private var expectedRoom: String = ""
 
     fun start(context: Context, callId: Int, callType: String, role: String, serverUrl: String) {
         if (startedMedia) return
@@ -62,7 +67,10 @@ object LiveKitMediaSession {
         ended = false
         connected = false
         reconnecting = false
+        localAudioPublished = false
         remoteAudioReceived = false
+        roomName = ""
+        expectedRoom = ""
         error = null
         AppLog.i("LIVEKIT", "start: callId=$callId type=$callType role=$role url=$serverUrl")
 
@@ -86,7 +94,10 @@ object LiveKitMediaSession {
                     fail("Token LiveKit negato dal backend: ${tokenResp.message()}")
                     return@launch
                 }
-                val token = tokenResp.json().optString("token")
+                val body = tokenResp.json()
+                val token = body.optString("token")
+                expectedRoom = body.optString("room")
+                AppLog.i("LIVEKIT", "token ricevuto: callId=$callId kind=$kind expectedRoom=$expectedRoom")
 
                 withContext(Dispatchers.IO) {
                     r.connect(this@LiveKitMediaSession.serverUrl, token)
@@ -97,20 +108,38 @@ object LiveKitMediaSession {
                 }
                 connected = true
                 reconnecting = false
-                AppLog.i("LIVEKIT", "connesso alla room ${r.name}")
+                roomName = r.name.orEmpty()
+                AppLog.i("LIVEKIT", "connesso alla room ${r.name} (attesa=$expectedRoom, local=${r.localParticipant.identity}, remote=${participantList(r)})")
+                if (expectedRoom.isNotBlank() && r.name != expectedRoom) {
+                    fail("Room LiveKit inattesa: ${r.name} (attesa $expectedRoom)")
+                    r.disconnect()
+                    return@launch
+                }
 
                 val local = r.localParticipant
                 // In ascolto ambientale l'admin è solo sottoscrittore (canPublish=false):
                 // non apre né pubblica il proprio microfono.
                 val adminAmbientListener = (callType == "ambient" && role == "admin")
                 if (!adminAmbientListener) {
-                    local.setMicrophoneEnabled(true)
+                    val micEnabled = local.setMicrophoneEnabled(true)
+                    val audioPub = local.audioTrackPublications.firstOrNull()?.first
+                    localAudioPublished = micEnabled && audioPub != null && audioPub.kind == Track.Kind.AUDIO
+                    AppLog.i("LIVEKIT", "setMicrophoneEnabled(true)=$micEnabled audioPub=${audioPub?.sid}/${audioPub?.kind} muted=${audioPub?.muted} confermata=$localAudioPublished")
+                    if (!localAudioPublished) {
+                        fail("Microfono LiveKit non pubblicato (setMicrophoneEnabled=$micEnabled, traccia audio assente)")
+                        r.disconnect()
+                        return@launch
+                    }
+                } else {
+                    localAudioPublished = false
+                    AppLog.i("LIVEKIT", "adminAmbientListener: pubblicazione microfono non richiesta (canPublish=false)")
                 }
                 if (callType == "video") {
-                    local.setCameraEnabled(true)
+                    val camEnabled = local.setCameraEnabled(true)
+                    AppLog.i("LIVEKIT", "setCameraEnabled(true)=$camEnabled")
                 }
                 syncLocalVideo()
-                AppLog.i("LIVEKIT", "tracce locali pubblicate (adminAmbient=$adminAmbientListener)")
+                AppLog.i("LIVEKIT", "tracce locali pronte: audioPub=$localAudioPublished video=${localVideoTrack?.name} room=${r.name} partecipanti=${participantList(r)}")
             } catch (e: Exception) {
                 AppLog.e("LIVEKIT", "connessione fallita: ${e.message}", e)
                 fail(e.message ?: "Errore connessione LiveKit")
@@ -125,7 +154,12 @@ object LiveKitMediaSession {
                 is RoomEvent.Connected -> {
                     connected = true
                     reconnecting = false
-                    AppLog.i("LIVEKIT", "evento Connected: ${r.name}")
+                    roomName = r.name.orEmpty()
+                    AppLog.i("LIVEKIT", "evento Connected: ${r.name} (attesa=$expectedRoom, local=${r.localParticipant.identity}, remote=${participantList(r)})")
+                    if (expectedRoom.isNotBlank() && r.name != expectedRoom) {
+                        error = "Room LiveKit inattesa: ${r.name} (attesa $expectedRoom)"
+                        AppLog.e("LIVEKIT", error ?: "")
+                    }
                 }
                 is RoomEvent.Reconnecting -> {
                     reconnecting = true
@@ -142,7 +176,7 @@ object LiveKitMediaSession {
                     reconnecting = false
                     val reason = event.reason?.name ?: "unknown"
                     AppLog.w("LIVEKIT", "evento Disconnected: $reason ${event.error?.message ?: ""}")
-                    error = "Connessione interrotta ($reason)"
+                    if (error == null) error = "Connessione interrotta ($reason)"
                 }
                 is RoomEvent.FailedToConnect -> {
                     connected = false
@@ -152,9 +186,11 @@ object LiveKitMediaSession {
                 }
                 is RoomEvent.TrackSubscribed -> {
                     val track = event.track
-                    if (track.kind == io.livekit.android.room.track.Track.Kind.AUDIO) {
+                    val pub = event.publication
+                    AppLog.i("LIVEKIT", "TrackSubscribed: room=${r.name} da=${event.participant.identity} sid=${track.sid} kind=${track.kind} source=${pub.source} muted=${pub.muted}")
+                    if (track.kind == Track.Kind.AUDIO) {
                         remoteAudioReceived = true
-                        AppLog.i("LIVEKIT", "traccia audio remota ricevuta da ${event.participant.identity}")
+                        AppLog.i("LIVEKIT", "traccia audio remota ricevuta da ${event.participant.identity} (sid=${track.sid}, room=${r.name})")
                     } else if (track is VideoTrack && !remoteVideoTracks.contains(track)) {
                         remoteVideoTracks.add(track)
                         AppLog.i("LIVEKIT", "traccia video remota ricevuta da ${event.participant.identity}")
@@ -162,22 +198,51 @@ object LiveKitMediaSession {
                 }
                 is RoomEvent.TrackUnsubscribed -> {
                     val track = event.track
+                    AppLog.i("LIVEKIT", "TrackUnsubscribed: room=${r.name} da=${event.participant.identity} sid=${track.sid} kind=${track.kind}")
                     if (track is VideoTrack) remoteVideoTracks.removeAll { it === track || it.sid == track.sid }
                 }
-                is RoomEvent.TrackPublished -> syncLocalVideo()
+                is RoomEvent.TrackPublished -> {
+                    val pub = event.publication
+                    AppLog.i("LIVEKIT", "TrackPublished: room=${r.name} da=${event.participant.identity} sid=${pub.sid} kind=${pub.kind} source=${pub.source} muted=${pub.muted}")
+                    if (event.participant is LocalParticipant && pub.kind == Track.Kind.AUDIO) {
+                        localAudioPublished = true
+                    }
+                    syncLocalVideo()
+                }
+                is RoomEvent.TrackUnpublished -> {
+                    val pub = event.publication
+                    AppLog.w("LIVEKIT", "TrackUnpublished: room=${r.name} da=${event.participant.identity} sid=${pub.sid} kind=${pub.kind} source=${pub.source}")
+                    if (event.participant is LocalParticipant && pub.kind == Track.Kind.AUDIO) {
+                        localAudioPublished = false
+                    }
+                    syncLocalVideo()
+                }
+                is RoomEvent.LocalTrackSubscribed -> {
+                    val pub = event.publication
+                    AppLog.i("LIVEKIT", "LocalTrackSubscribed: room=${r.name} sid=${pub.sid} kind=${pub.kind} source=${pub.source}")
+                }
                 is RoomEvent.TrackPublicationFailed -> {
-                    AppLog.e("LIVEKIT", "pubblicazione traccia fallita: ${event.track.name}")
+                    AppLog.e("LIVEKIT", "pubblicazione traccia fallita: ${event.track.name} da=${event.participant.identity} room=${r.name}")
                     error = "Pubblicazione traccia fallita: ${event.track.name}"
                 }
                 is RoomEvent.TrackSubscriptionFailed -> {
-                    AppLog.e("LIVEKIT", "sottoscrizione traccia fallita: ${event.exception?.message}")
+                    AppLog.e("LIVEKIT", "sottoscrizione traccia fallita: sid=${event.sid} da=${event.participant.identity}: ${event.exception?.message}", event.exception)
                 }
                 is RoomEvent.ParticipantConnected -> {
-                    AppLog.i("LIVEKIT", "partecipante connesso: ${event.participant.identity}")
+                    AppLog.i("LIVEKIT", "partecipante connesso: ${event.participant.identity} room=${r.name} partecipanti=${participantList(r)}")
+                }
+                is RoomEvent.ParticipantDisconnected -> {
+                    AppLog.w("LIVEKIT", "partecipante disconnesso: ${event.participant.identity} room=${r.name} partecipanti=${participantList(r)}")
                 }
                 else -> {}
             }
         }
+    }
+
+    private fun participantList(r: Room): String {
+        val local = r.localParticipant.identity
+        val remotes = r.remoteParticipants.values.joinToString(",") { it.identity?.toString() ?: "?" }
+        return "[$local${if (remotes.isBlank()) "" else ", $remotes"}]"
     }
 
     private fun syncLocalVideo() {
@@ -198,8 +263,14 @@ object LiveKitMediaSession {
         if (adminAmbientListener) return
         scope.launch {
             try {
-                room?.localParticipant?.setMicrophoneEnabled(!muted)
-                AppLog.i("LIVEKIT", "microfono ${if (muted) "disattivato" else "riattivato"}")
+                val local = room?.localParticipant
+                val enabled = local?.setMicrophoneEnabled(!muted) ?: false
+                val audioPub = local?.audioTrackPublications?.firstOrNull()?.first
+                localAudioPublished = !muted && enabled && audioPub != null && audioPub.kind == Track.Kind.AUDIO
+                AppLog.i("LIVEKIT", "setMicrophoneEnabled($!muted)=$enabled audioPub=${audioPub?.sid} muted=${audioPub?.muted} confermata=$localAudioPublished")
+                if (!muted && !localAudioPublished) {
+                    AppLog.e("LIVEKIT", "riattivazione microfono senza conferma di pubblicazione (room=${roomName})")
+                }
             } catch (e: Exception) {
                 AppLog.e("LIVEKIT", "setMicrophoneEnabled fallito: ${e.message}", e)
             }
@@ -235,7 +306,10 @@ object LiveKitMediaSession {
         startedMedia = false
         connected = false
         reconnecting = false
+        localAudioPublished = false
         remoteAudioReceived = false
+        roomName = ""
+        expectedRoom = ""
         audioMuted = false
         videoHidden = false
         error = null

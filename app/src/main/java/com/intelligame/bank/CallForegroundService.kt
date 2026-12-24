@@ -29,12 +29,15 @@ class CallForegroundService : Service() {
                 startForeground(NOTIFICATION_ID, buildNotification(callId, type))
             }
         } catch (e: SecurityException) {
-            AppLog.e("CALL", "FGS startForeground negato: ${e.message}", e)
+            AppLog.e("CALL", "FGS startForeground negato: ${e.message}; sessione media non avviata", e)
             stopSelf()
+            return START_NOT_STICKY
         } catch (e: Exception) {
-            AppLog.e("CALL", "FGS avvio fallito: ${e.message}", e)
+            AppLog.e("CALL", "FGS avvio fallito: ${e.message}; sessione media non avviata", e)
             stopSelf()
+            return START_NOT_STICKY
         }
+        AppLog.i("CALL", "FGS in primo piano attivo: callId=$callId type=$type engine=$engine")
         // Il service possiede la sessione media: sceglie il motore
         // comunicato dal backend (/calls/config), mantenendo WebRTC
         // come fallback senza ricompilare l'app.
@@ -78,14 +81,20 @@ class CallForegroundService : Service() {
         private const val NOTIFICATION_ID = 4401
 
         fun start(context: Context, callId: Int, type: String,
-                  engine: String = "webrtc", livekitUrl: String = "") {
+                  engine: String = "webrtc", livekitUrl: String = ""): Boolean {
             AppLog.i("CALL", "start FGS: callId=$callId type=$type engine=$engine")
-            val i = Intent(context, CallForegroundService::class.java)
-                .putExtra("call_id", callId)
-                .putExtra("call_type", type)
-                .putExtra("media_engine", engine)
-                .putExtra("livekit_url", livekitUrl)
-            ContextCompat.startForegroundService(context, i)
+            return try {
+                val i = Intent(context, CallForegroundService::class.java)
+                    .putExtra("call_id", callId)
+                    .putExtra("call_type", type)
+                    .putExtra("media_engine", engine)
+                    .putExtra("livekit_url", livekitUrl)
+                ContextCompat.startForegroundService(context, i)
+                true
+            } catch (e: Exception) {
+                AppLog.e("CALL", "start FGS fallito: ${e.message}; sessione media non avviata", e)
+                false
+            }
         }
 
         fun stop(context: Context) {

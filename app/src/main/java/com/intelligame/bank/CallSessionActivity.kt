@@ -287,14 +287,13 @@ class CallSessionActivity : AppCompatActivity() {
                 AppLog.i("CALL", "media_engine=$mediaEngine livekit_url=$livekitUrl")
                 if (callType != "ambient" || role == "child") {
                     AppLog.i("CALL", "avvio CallForegroundService: callId=$callId type=$callType (role=$role)")
-                    CallForegroundService.start(this, callId, callType, mediaEngine, livekitUrl)
-                }
-                if (mediaEngine == "livekit") {
-                    // La sessione LiveKit è posseduta dal CallForegroundService
-                    // e condivisa con l'activity tramite LiveKitMediaSession.
+                    if (!CallForegroundService.start(this, callId, callType, mediaEngine, livekitUrl)) {
+                        status("Impossibile avviare il servizio in primo piano")
+                        return@runOnUiThread
+                    }
+                } else if (mediaEngine == "livekit") {
                     LiveKitMediaSession.start(this, callId, callType, role, livekitUrl)
                 } else {
-                    // Fallback WebRTC: sessione posseduta da CallMediaSession.
                     CallMediaSession.start(this, callId, callType, role)
                 }
             }
@@ -366,6 +365,8 @@ class CallSessionActivity : AppCompatActivity() {
                 !LiveKitMediaSession.connected -> status("Connessione a LiveKit in corso...")
                 callType == "ambient" && role == "admin" && !LiveKitMediaSession.remoteAudioReceived ->
                     status("Connessa, attesa traccia audio del figlio")
+                callType == "ambient" && role == "child" && !LiveKitMediaSession.localAudioPublished ->
+                    status("Connessa, attesa pubblicazione microfono")
                 else -> status("Connessa · Microfono attivo")
             }
             return

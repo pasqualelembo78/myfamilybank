@@ -117,19 +117,52 @@ La copia operativa è in `/opt/myfamilybank/livekit/`.
 - `LiveKitMediaSession.kt`: connessione, pubblicazione tracce, mute/camera,
   eventi di riconnessione (`Reconnecting`/`Reconnected`), errori e logging in
   `AppLog` (visualizzabile in `AppLogActivity`).
+  Verifica della pubblicazione audio: `setMicrophoneEnabled(true)` restituisce
+  `Boolean` e viene controllato insieme alla presenza di una
+  `LocalTrackPublication` di tipo `AUDIO`; se la pubblicazione non è confermata
+  la sessione viene chiusa con errore esplicito. Stessa verifica su
+  `updateAudioMuted`. La room restituita da `/media/token` (`mfb-{family_id}-{call_id}`)
+  viene confrontata con `room.name` per confermare che Admin e Figlio entrino
+  nella stessa room. Gli eventi `TrackPublished`, `TrackUnpublished`,
+  `LocalTrackSubscribed`, `TrackSubscribed`, `TrackUnsubscribed`,
+  `TrackPublicationFailed`, `TrackSubscriptionFailed`, `ParticipantConnected`
+  e `ParticipantDisconnected` loggano room, identità, sid, kind e sorgente.
 - `CallSessionActivity.kt` / `CallForegroundService.kt`: leggono
   `media_engine` e `livekit_url` da `/calls/config` e instradano verso
   LiveKit o `CallMediaSession` (WebRTC). Nessun nuovo permesso Android
   sensibile, nessuna chiamata/SMS automatica; posizione allegata solo se
   già condivisa e recente.
+  `CallForegroundService` interrompe l'avvio (`stopSelf()` + `START_NOT_STICKY`)
+  se `startForeground()` fallisce e non avvia alcuna sessione media;
+  `CallSessionActivity` non avvia la sessione dal lato activity quando il
+  foreground service è richiesto, evitando corse e avvii duplicati.
+  Per l'ascolto ambientale l'admin resta solo sottoscrittore
+  (`canPublish=false`) senza avviare il foreground service.
+
+### Chiavi di log per l'audio ambientale (`AppLog`, tag `LIVEKIT`)
+
+- `token ricevuto: callId=... kind=... expectedRoom=mfb-<family>-<call>` — conferma
+  che backend e client puntano alla stessa room deterministica.
+- `connesso alla room ... (attesa=..., local=..., remote=[...])` e
+  `partecipante connesso: ... room=...` — verificano la presenza di
+  `admin:<id>` e `child:<id>` nella stessa room.
+- `setMicrophoneEnabled(true)=true audioPub=.../AUDIO ... confermata=true` sul
+  dispositivo User — conferma la pubblicazione della traccia audio.
+- `TrackPublished: ... kind=AUDIO source=MICROPHONE` (lato User) e
+  `TrackSubscribed: ... kind=AUDIO source=MICROPHONE` + `traccia audio remota ricevuta`
+  (lato Admin) — confermano il flusso audio end-to-end.
+- `FGS startForeground negato` / `FGS avvio fallito` / `start FGS fallito` —
+  indicano un blocco del servizio in primo piano che impedisce l'avvio media.
 
 ## Test eseguiti
 
 - `cd backend && python3 -m pytest -q` → **82 passed**.
 - `python3 -m py_compile backend/app.py` → OK.
-- `./build.sh --apk-only` → build release firmati `MyFamilyBank-user-release.apk`
-  e `MyFamilyBank-admin-release.apk` (v2 signature verificata), copiati in
-  `/var/www/myfamilybank` e `dist/`.
+- `./gradlew :app:testUserDebugUnitTest :app:testAdminDebugUnitTest --no-daemon` → **BUILD SUCCESSFUL** (5 test per flavor).
+- `./build.sh --apk-only` → build Debug e Release firmati di entrambe le app
+  (`MyFamilyBank-user-debug.apk`, `MyFamilyBank-admin-debug.apk`,
+  `MyFamilyBank-user-release.apk`, `MyFamilyBank-admin-release.apk`,
+  v2 signature verificata), copiati in `/var/www/myfamilybank` e `dist/`.
 - WSS reale `wss://www.myfamilybank.it/livekit/rtc?access_token=...` con token
   emesso dal backend → `JoinResponse` protobuf ricevuto; `DeleteRoom` via
   Twirp verificato.
@@ -142,6 +175,19 @@ Installare i nuovi APK Admin e User su due dispositivi reali e verificare:
 3. interruzione da entrambi i lati e revoca del consenso;
 4. riconnessione (passaggio Wi-Fi ↔ 4G/5G) e messaggi in `AppLog`;
 5. rollback `MEDIA_ENGINE=webrtc` + riavvio backend, senza reinstallare gli APK.
+
+Per l'audio ambientale, avviare una sessione con entrambi i dispositivi online e
+confrontare `AppLog` dei due lati e `docker compose logs livekit`:
+- Admin e User devono mostrare lo stesso `expectedRoom` / `room` (`mfb-<family>-<call>`)
+  e vedere entrambi `admin:<id>` e `child:<id>` in `partecipanti=[...]`;
+- sul dispositivo User: `setMicrophoneEnabled(true)=true ... confermata=true` e
+  `TrackPublished ... kind=AUDIO source=MICROPHONE`;
+- sul dispositivo Admin: `TrackSubscribed ... kind=AUDIO` e
+  `traccia audio remota ricevuta da child:<id>`;
+- se la traccia non arriva, verificare in `docker compose logs livekit` gli
+  `ICE candidate pair stats`: errori `state: failed` verso l'IP pubblico del
+  server indicano blocco UDP/NAT o hairpin sulla rete del telefono, non un
+  difetto di pubblicazione della traccia.
 
 ## Backup e rollback
 
