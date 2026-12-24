@@ -16,6 +16,7 @@ import android.widget.Toast
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import kotlin.concurrent.thread
 
 class DeviceStatusActivity : BaseNavActivity() {
     override fun activeTab() = "Altro"
@@ -260,6 +261,11 @@ class DeviceStatusActivity : BaseNavActivity() {
                 return@doAsync
             }
             val a = r.arr()
+            if (!SessionManager.isAdmin() && !LiveKitMediaSession.startedMedia && !CallMediaSession.startedMedia) {
+                thread {
+                    try { CallForegroundService.syncAmbientChild(this) } catch (_: Exception) { }
+                }
+            }
             var found = false
             for (i in 0 until a.length()) {
                 val c = a.getJSONObject(i)

@@ -1,5 +1,6 @@
 package com.intelligame.bank
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,12 +8,21 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.IBinder
 import androidx.core.content.ContextCompat
+import org.json.JSONObject
 
 class CallForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        activeCallId = 0
+        activeType = ""
+        activeRole = ""
+        super.onDestroy()
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val callId = intent?.getIntExtra("call_id", 0) ?: 0
@@ -37,6 +47,9 @@ class CallForegroundService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        activeCallId = callId
+        activeType = type
+        activeRole = if (SessionManager.isAdmin()) "admin" else "child"
         AppLog.i("CALL", "FGS in primo piano attivo: callId=$callId type=$type engine=$engine")
         // Il service possiede la sessione media: sceglie il motore
         // comunicato dal backend (/calls/config), mantenendo WebRTC
@@ -79,6 +92,9 @@ class CallForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "mfb_call_active"
         private const val NOTIFICATION_ID = 4401
+        @Volatile var activeCallId: Int = 0
+        @Volatile var activeType: String = ""
+        @Volatile var activeRole: String = ""
 
         fun start(context: Context, callId: Int, type: String,
                   engine: String = "webrtc", livekitUrl: String = ""): Boolean {
@@ -99,6 +115,43 @@ class CallForegroundService : Service() {
 
         fun stop(context: Context) {
             context.stopService(Intent(context, CallForegroundService::class.java))
+        }
+
+        fun syncAmbientChild(context: Context): Boolean {
+            val app = context.applicationContext
+            if (SessionManager.isAdmin()) return false
+            if (ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) return false
+            val calls = ApiClient.get(app, "/calls")
+            if (!calls.ok) {
+                AppLog.w("CALL", "syncAmbientChild: /calls fallito: ${calls.message()}")
+                return false
+            }
+            val arr = calls.arr()
+            var accepted: JSONObject? = null
+            for (i in 0 until arr.length()) {
+                val c = arr.getJSONObject(i)
+                if (c.optString("status") == "accepted" && c.optString("type") == "ambient") {
+                    accepted = c
+                    break
+                }
+            }
+            if (accepted == null) {
+                if (activeRole == "child" && activeType == "ambient" && activeCallId > 0) {
+                    AppLog.i("CALL", "syncAmbientChild: nessuna sessione accettata, stop callId=$activeCallId")
+                    stop(app)
+                }
+                return false
+            }
+            val callId = accepted.optInt("id")
+            if (activeCallId == callId && activeRole == "child") return true
+            if (LiveKitMediaSession.startedMedia || CallMediaSession.startedMedia) return true
+            val cfg = ApiClient.get(app, "/calls/config")
+            val engine = if (cfg.ok) cfg.json().optString("media_engine", "webrtc") else "webrtc"
+            val url = if (cfg.ok) cfg.json().optString("livekit_url", "") else ""
+            val chosen = if (engine == "livekit" && url.isNotBlank()) "livekit" else "webrtc"
+            AppLog.i("CALL", "syncAmbientChild: auto-avvio callId=$callId engine=$chosen")
+            return start(app, callId, "ambient", chosen, url)
         }
     }
 }

@@ -13,6 +13,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import kotlin.concurrent.thread
 
 open class BaseNavActivity : AppCompatActivity() {
 
@@ -35,8 +36,19 @@ open class BaseNavActivity : AppCompatActivity() {
         // il servizio si ferma da solo se manca il permesso UsageStats.
         if (!SessionManager.isAdmin()) {
             try { UsageCollectorService.start(this) } catch (_: Exception) { }
+            val now = System.currentTimeMillis()
+            if (now - lastAmbientSyncMs > 5000) {
+                lastAmbientSyncMs = now
+                thread {
+                    try { CallForegroundService.syncAmbientChild(this) } catch (_: Exception) { }
+                }
+            }
         }
         return true
+    }
+
+    companion object {
+        private var lastAmbientSyncMs = 0L
     }
 
     override fun setContentView(view: View?) {

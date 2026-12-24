@@ -221,6 +221,14 @@ apache2ctl configtest && apache2ctl graceful
   con il VPS e colpiscono anche chat/WS, non solo LiveKit. Non eliminabili
   al 100% lato server; mitigazioni: unico hostname (`www.myfamilybank.it`),
   monitoraggio DNS/health, eventuale DNS pubblico ridondante sul dispositivo.
+- **Avvio figlio senza FCM**: se il token FCM del figlio non è registrato
+  (`device_tokens` senza `user_id` del figlio / `POST /devices/register` 422),
+  la notifica push non arriva e il figlio non apre `CallSessionActivity`.
+  `CallForegroundService.syncAmbientChild` (chiamato da `BaseNavActivity` e
+  `DeviceStatusActivity`) verifica `GET /calls` e avvia automaticamente il
+  servizio in primo piano per una sessione `ambient` già `accepted` dal
+  consenso, con notifica visibile e interruzione sempre disponibile; si ferma
+  quando la sessione non è più attiva. Log: `CALL: syncAmbientChild`.
 - **Dimensione APK**: ~100 MB (da ~46 MB) perché per il rollback sono
   incluse entrambe le librerie native WebRTC (`libjingle_peerconnection_so.so`
   e `liblkjingle_peerconnection_so.so`) più `liblivekit_ffi.so`, per 4 ABI.
