@@ -37,6 +37,7 @@ class ChatActivity : BaseNavActivity() {
 
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         actions.addView(UiKit.chip(this, "➕ Nuova chat") { showNewChat() })
+        actions.addView(UiKit.chip(this, "🔍 Ricerca") { toast("Funzionalità ancora non implementata") })
         actions.addView(UiKit.chip(this, "🔄 Aggiorna") { load() })
         if (admin) actions.addView(UiKit.chip(this, "🛠️ Gestisci") {
             startActivity(Intent(this, ChatAdminActivity::class.java))
