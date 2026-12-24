@@ -101,6 +101,12 @@ La copia operativa è in `/opt/myfamilybank/livekit/`.
    # WSS con token emesso dal backend -> primo frame protobuf JoinResponse
    ```
 
+   Il backend è gestito da `systemd` (`myfamilybank.service`, `Restart=always`,
+   `EnvironmentFile=backend/.env`) e i contenitori LiveKit da Compose
+   (`restart: unless-stopped`). Dopo qualsiasi modifica a `backend/.env` usare
+   **sempre** `systemctl restart myfamilybank.service`: avviare uvicorn a mano
+   creerebbe un processo in conflitto con il riavvio automatico di systemd.
+
 ## Android
 
 - `app/build.gradle`: `io.livekit:livekit-android:2.32.0` +
@@ -144,7 +150,8 @@ In `backend/.env`:
 ```ini
 MEDIA_ENGINE=webrtc
 ```
-Riavviare il backend. `/calls/config` restituisce `media_engine=webrtc` e
+Riavviare il backend con `systemctl restart myfamilybank.service`.
+`/calls/config` restituisce `media_engine=webrtc` e
 `livekit_url=null`; le app usano `CallMediaSession` (WebRTC + coturn esistente)
 senza aggiornamenti APK. I contenitori LiveKit possono restare fermi:
 ```bash

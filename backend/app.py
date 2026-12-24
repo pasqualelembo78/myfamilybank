@@ -59,7 +59,7 @@ if MEDIA_ENGINE not in ("livekit", "webrtc"):
     raise RuntimeError("MEDIA_ENGINE deve essere 'livekit' o 'webrtc'")
 LIVEKIT_API_KEY = os.environ.get("LIVEKIT_API_KEY", "").strip()
 LIVEKIT_API_SECRET = os.environ.get("LIVEKIT_API_SECRET", "").strip()
-LIVEKIT_PUBLIC_URL = os.environ.get("LIVEKIT_PUBLIC_URL", "wss://myfamilybank.it")
+LIVEKIT_PUBLIC_URL = os.environ.get("LIVEKIT_PUBLIC_URL", "wss://www.myfamilybank.it/livekit")
 LIVEKIT_TOKEN_TTL_SECONDS = max(60, int(os.environ.get("LIVEKIT_TOKEN_TTL_SECONDS", "3600")))
 if not JWT_SECRET or JWT_SECRET == "change-me" or (APP_ENV != "dev" and len(JWT_SECRET) < 24):
     raise RuntimeError("JWT_SECRET mancante o insicuro. Imposta JWT_SECRET in backend/.env")
