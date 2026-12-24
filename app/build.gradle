@@ -88,6 +88,11 @@ android {
     buildFeatures {
         buildConfig true
     }
+    packagingOptions {
+        // Riduce la dimensione dell'APK: escludi le librerie native per ABIs non
+        // necessarie (x86, x86_64, mips, mips64); restano arm64-v8a e armeabi-v7a.
+        excludes += ['lib/x86/**', 'lib/x86_64/**', 'lib/mips/**', 'lib/mips64/**']
+    }
 }
 
 dependencies {

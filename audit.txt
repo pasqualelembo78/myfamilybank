@@ -333,6 +333,8 @@ Registrare: host risolto, IP, tempo, codice HTTP, corpo risposta (troncato), ecc
 
 **Limiti non toccati**: chat WebSocket (implementazione custom su Socket), WebRTC e LiveKit non passano dal resolver resiliente.
 
+**Riduzione dimensione APK**: aggiunti `packagingOptions.excludes` per `lib/x86/**`, `lib/x86_64/**`, `lib/mips/**`, `lib/mips64/**` (solo arm64-v8a e armeabi-v7a restano). L'APK release è passata da ~104 MB a ~48 MB.
+
 **Build**: `./gradlew assembleUserDebug assembleAdminDebug --no-daemon` → SUCCESS; `./gradlew assembleUserRelease assembleAdminRelease --no-daemon` → SUCCESS.
 
 **Test unitari**: `./gradlew :app:testUserDebugUnitTest --no-daemon` → SUCCESS (5 test: systemResolverSuccessReturnsSystemAddresses, systemTimeoutFallsBackToDoH, nodataThrowsUnknownHostException, resolveCachesDoHResult, systemEmptyListFallsBackToDoH).
