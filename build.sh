@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 #
-# build.sh — MyFamilyBank: build release dei due APK + avvio del backend.
+# build.sh — MyFamilyBank: build debug+release dei due APK, test unitari + avvio del backend.
 #
 # Script di build e avvio backend per MyFamilyBank.
 #
 # Uso:
-#   ./build.sh              # genera APK release (user + admin) e avvia/riavvia il backend
-#   ./build.sh --apk-only   # genera solo i due APK release
+#   ./build.sh              # genera APK debug+release (user + admin), test unitari, poi avvia/riavvia il backend
+#   ./build.sh --apk-only   # genera solo gli APK debug+release (niente backend)
 #   ./build.sh --backend-only   # avvia/verifica solo il backend
 #   ./build.sh --restart    # riavvia il backend (oltre alla build APK)
 #   ./build.sh --stop       # ferma il backend
 #   ./build.sh --status     # mostra stato del backend
 #
-# Output APK (firmati, installabili):
+# Output APK (debug: installabili via adb; release: firmati, installabili):
+#   dist/MyFamilyBank-user-debug.apk     -> com.intelligame.bank
+#   dist/MyFamilyBank-admin-debug.apk    -> com.intelligame.bank.admin
 #   dist/MyFamilyBank-user-release.apk     -> com.intelligame.bank
 #   dist/MyFamilyBank-admin-release.apk    -> com.intelligame.bank.admin
 #
@@ -194,8 +196,12 @@ clean_old_apks() {
     local targets=(
         "$ROOT_DIR/dist/MyFamilyBank-user-release.apk"
         "$ROOT_DIR/dist/MyFamilyBank-admin-release.apk"
+        "$ROOT_DIR/dist/MyFamilyBank-user-debug.apk"
+        "$ROOT_DIR/dist/MyFamilyBank-admin-debug.apk"
         "$ROOT_DIR/app/build/outputs/apk/user/release/app-user-release.apk"
         "$ROOT_DIR/app/build/outputs/apk/admin/release/app-admin-release.apk"
+        "$ROOT_DIR/app/build/outputs/apk/user/debug/app-user-debug.apk"
+        "$ROOT_DIR/app/build/outputs/apk/admin/debug/app-admin-debug.apk"
         "$PUB_DIR/MyFamilyBank-user-release.apk"
         "$PUB_DIR/MyFamilyBank-admin-release.apk"
     )
@@ -211,22 +217,35 @@ clean_old_apks() {
 build_apks() {
     local USER_SRC="$ROOT_DIR/app/build/outputs/apk/user/release/app-user-release.apk"
     local ADMIN_SRC="$ROOT_DIR/app/build/outputs/apk/admin/release/app-admin-release.apk"
+    local USER_DEBUG_SRC="$ROOT_DIR/app/build/outputs/apk/user/debug/app-user-debug.apk"
+    local ADMIN_DEBUG_SRC="$ROOT_DIR/app/build/outputs/apk/admin/debug/app-admin-debug.apk"
 
     ensure_firebase_configs
     clean_old_apks
     prepare_keystore
     chmod +x "$ROOT_DIR/gradlew"
 
+    echo ">> Build unit test (UserDebug + AdminDebug)..."
+    ( cd "$ROOT_DIR" && ./gradlew :app:testUserDebugUnitTest :app:testAdminDebugUnitTest --no-daemon )
+
+    echo ">> Build APK debug (user + admin)..."
+    ( cd "$ROOT_DIR" && ./gradlew assembleUserDebug assembleAdminDebug --no-daemon )
+
     echo ">> Build APK release (user + admin)..."
     ( cd "$ROOT_DIR" && FCM_ENABLED="${FCM_ENABLED:-true}" ./gradlew assembleUserRelease assembleAdminRelease --no-daemon )
 
     [ -f "$USER_SRC" ]  || { echo "!! APK user non generato" >&2; exit 1; }
     [ -f "$ADMIN_SRC" ] || { echo "!! APK admin non generato" >&2; exit 1; }
+    [ -f "$USER_DEBUG_SRC" ]  || { echo "!! APK user debug non generato" >&2; exit 1; }
+    [ -f "$ADMIN_DEBUG_SRC" ] || { echo "!! APK admin debug non generato" >&2; exit 1; }
 
     mkdir -p "$ROOT_DIR/dist"
     cp -f "$USER_SRC"  "$ROOT_DIR/dist/MyFamilyBank-user-release.apk"
     cp -f "$ADMIN_SRC" "$ROOT_DIR/dist/MyFamilyBank-admin-release.apk"
+    cp -f "$USER_DEBUG_SRC"  "$ROOT_DIR/dist/MyFamilyBank-user-debug.apk"
+    cp -f "$ADMIN_DEBUG_SRC" "$ROOT_DIR/dist/MyFamilyBank-admin-debug.apk"
     rm -f "$ROOT_DIR/dist"/*release-unsigned.apk
+    rm -f "$ROOT_DIR/dist"/*debug-unsigned.apk
 
     local AAPT2 APKSIGNER
     AAPT2="$(ls -d /root/Android/Sdk/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)"
@@ -244,8 +263,8 @@ build_apks() {
     cp -f "$ROOT_DIR/dist/MyFamilyBank-admin-release.apk" "$PUB_DIR/MyFamilyBank-admin-release.apk"
     chmod 644 "$PUB_DIR/MyFamilyBank-user-release.apk" "$PUB_DIR/MyFamilyBank-admin-release.apk"
     echo ">> APK copiati in $PUB_DIR (MyFamilyBank-user-release.apk, MyFamilyBank-admin-release.apk)"
+    echo ">> APK debug copiati in $ROOT_DIR/dist (MyFamilyBank-user-debug.apk, MyFamilyBank-admin-debug.apk)"
 }
-
 if [ "$ACTION" = "status" ]; then
     if command -v systemctl >/dev/null 2>&1 && [ -f /etc/systemd/system/myfamilybank.service ]; then
         systemctl status myfamilybank --no-pager -l | head -20 || true

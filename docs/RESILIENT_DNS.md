@@ -55,6 +55,7 @@ ResilientDns.lookup(host)
 
 - `./gradlew assembleUserDebug assembleAdminDebug --no-daemon`
 - `./gradlew assembleUserRelease assembleAdminRelease --no-daemon`
+- oppure `./build.sh --apk-only` (build debug + release, test unitari, output in `dist/`)
 
 ## Test
 

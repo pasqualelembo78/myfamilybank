@@ -314,7 +314,7 @@ Registrare: host risolto, IP, tempo, codice HTTP, corpo risposta (troncato), ecc
 
 1. **Prima di tutto**: eseguire i comandi `adb` elencati (4.2) per vedere quale DNS il telefono usa (`net.dns1/net.dns2`) e se c'è una VPN.
 2. **Installare una build debug** (senza modifiche al release) con la diagnostica `DnsDiagnostic` (4.1) per raccogliere i dati direttamente dal dispositivo: hostname, IP, tempi, eccezioni, rete attiva, eventuale proxy.
-   - Comando per build debug: `cd /root/giochi/MyFamilyBank && ./gradlew assembleUserDebug assembleAdminDebug --no-daemon` (il `build.sh` attuale produce solo release).
+   - Comando per build debug: `cd /root/giochi/MyFamilyBank && ./gradlew assembleUserDebug assembleAdminDebug --no-daemon` (il `build.sh` ora produce debug+release e i test unitari).
 3. Dopo i dati, si potrà confermare o escludere la causa (DNS del telefono difettoso) e solo allora agire (es. impostare il DNS per la rete mobile a `dns.google` tramite i servizi di rete dell'utente, o riavviare il telefono per la cache negativa).
 
 ---
