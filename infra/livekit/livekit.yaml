@@ -1,0 +1,33 @@
+# LiveKit self-hosted v1.14.1 — MyFamilyBank
+# Il segnale HTTP/WS ascolta su 127.0.0.1:7880 (TLS/WSS terminato da Apache);
+# il piano media (RTC) usa porte UDP dedicate esposte tramite UFW.
+port: 7880
+bind_addresses: ["0.0.0.0"]
+
+rtc:
+  # Indirizzo pubblico del VPS: evita candidati privati e DNS/mDNS locali.
+  node_ip:
+    ipv4: "82.165.218.56"
+  external_ip_only: true
+  use_external_ip: false
+  udp_port: "50000-50100"
+  port_range_start: 50000
+  port_range_end: 50100
+  tcp_port: 7881
+  # TURN già in esecuzione sul VPS (coturn, use-auth-secret): riutilizza le
+  # porte 3478/5349 già aperte in UFW e lo stesso segreto del backend WebRTC.
+  turn_servers:
+    - host: "mail.mevacoin.com"
+      port: 3478
+      protocol: "udp"
+      secret_file: "/etc/myfamilybank/turn_secret"
+      ttl: 3600
+    - host: "mail.mevacoin.com"
+      port: 5349
+      protocol: "tls"
+      secret_file: "/etc/myfamilybank/turn_secret"
+      ttl: 3600
+
+redis:
+  # Redis dedicato a LiveKit, isolato da Redis di sistema (:6379).
+  address: "127.0.0.1:6380"

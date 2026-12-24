@@ -35,6 +35,7 @@ object AppLog {
         }
     }
 
+    fun d(tag: String, msg: String) = append("DEBUG", tag, msg, null)
     fun i(tag: String, msg: String) = append("INFO", tag, msg, null)
     fun w(tag: String, msg: String, tr: Throwable? = null) = append("WARN", tag, msg, tr)
     fun e(tag: String, msg: String, tr: Throwable? = null) = append("ERROR", tag, msg, tr)

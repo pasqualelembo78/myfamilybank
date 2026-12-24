@@ -33,10 +33,19 @@ class CallSessionActivity : AppCompatActivity() {
     private var videoBtn: TextView? = null
     private var audioMuted = false
     private var videoHidden = false
+    // Motore scelto dal backend (/calls/config): "livekit" predefinito,
+    // "webrtc" fallback senza ricompilare l'app.
+    private var mediaEngine = "webrtc"
+    private var livekitUrl = ""
 
     private var localRenderer: SurfaceViewRenderer? = null
     private var remoteRenderer: SurfaceViewRenderer? = null
     private var sunkRemoteTracks = mutableListOf<VideoTrack>()
+    // Renderer del SDK LiveKit (package livekit.org.webrtc, prefissato)
+    private var lkEglBase: livekit.org.webrtc.EglBase? = null
+    private var lkLocalRenderer: livekit.org.webrtc.SurfaceViewRenderer? = null
+    private var lkRemoteRenderer: livekit.org.webrtc.SurfaceViewRenderer? = null
+    private var sunkLkRemoteTracks = mutableListOf<io.livekit.android.room.track.VideoTrack>()
     private var startedMedia = false
     private var ended = false
     private var lastSignalId = 0
@@ -251,10 +260,10 @@ class CallSessionActivity : AppCompatActivity() {
                             finishLater()
                             return@runOnUiThread
                         }
-                        CallMediaSession.handleSignal(o)
+                        if (mediaEngine != "livekit") CallMediaSession.handleSignal(o)
                     }
                 }
-                syncWebRTUI()
+                if (mediaEngine == "livekit") syncLiveKitUI() else syncWebRTUI()
                 updateTimer()
             }
         }
@@ -267,13 +276,29 @@ class CallSessionActivity : AppCompatActivity() {
         startedMedia = true
         status("Preparazione media locale...")
         AppLog.i("CALL", "startMediaAndPeer: role=$role callType=$callType child=$childName")
-        if (callType != "ambient" || role == "child") {
-            AppLog.i("CALL", "avvio CallForegroundService: callId=$callId type=$callType (role=$role)")
-            CallForegroundService.start(this, callId, callType)
+        thread {
+            val cfg = ApiClient.get(this, "/calls/config")
+            val engine = if (cfg.ok) cfg.json().optString("media_engine", "webrtc") else "webrtc"
+            val url = if (cfg.ok) cfg.json().optString("livekit_url", "") else ""
+            runOnUiThread {
+                if (ended) return@runOnUiThread
+                mediaEngine = if (engine == "livekit" && url.isNotBlank()) "livekit" else "webrtc"
+                livekitUrl = url
+                AppLog.i("CALL", "media_engine=$mediaEngine livekit_url=$livekitUrl")
+                if (callType != "ambient" || role == "child") {
+                    AppLog.i("CALL", "avvio CallForegroundService: callId=$callId type=$callType (role=$role)")
+                    CallForegroundService.start(this, callId, callType, mediaEngine, livekitUrl)
+                }
+                if (mediaEngine == "livekit") {
+                    // La sessione LiveKit è posseduta dal CallForegroundService
+                    // e condivisa con l'activity tramite LiveKitMediaSession.
+                    LiveKitMediaSession.start(this, callId, callType, role, livekitUrl)
+                } else {
+                    // Fallback WebRTC: sessione posseduta da CallMediaSession.
+                    CallMediaSession.start(this, callId, callType, role)
+                }
+            }
         }
-        // La sessione media (pc, track, ICE/SDP, segnali) è posseduta
-        // da CallMediaSession, creata anche dal CallForegroundService.
-        CallMediaSession.start(this, callId, callType, role)
     }
 
     private fun endCall(action: String) {
@@ -282,9 +307,10 @@ class CallSessionActivity : AppCompatActivity() {
             return
         }
         status("Chiusura sessione...")
-        CallMediaSession.sendSignal("hangup", "", force = true)
+        if (mediaEngine != "livekit") CallMediaSession.sendSignal("hangup", "", force = true)
         ended = true
         CallMediaSession.dispose()
+        LiveKitMediaSession.dispose()
         thread {
             try { ApiClient.postJson(this, "/calls/$callId/respond", JSONObject().put("action", action)) } catch (_: Exception) {}
         }
@@ -295,6 +321,14 @@ class CallSessionActivity : AppCompatActivity() {
     private fun cleanup() {
         try { localRenderer?.release() } catch (_: Exception) {}
         try { remoteRenderer?.release() } catch (_: Exception) {}
+        try { lkLocalRenderer?.release() } catch (_: Exception) {}
+        try { lkRemoteRenderer?.release() } catch (_: Exception) {}
+        try { lkEglBase?.release() } catch (_: Exception) {}
+        localRenderer = null
+        remoteRenderer = null
+        lkLocalRenderer = null
+        lkRemoteRenderer = null
+        lkEglBase = null
         CallForegroundService.stop(this)
     }
 
@@ -302,6 +336,7 @@ class CallSessionActivity : AppCompatActivity() {
         if (ended) return
         ended = true
         CallMediaSession.dispose()
+        LiveKitMediaSession.dispose()
         cleanup()
         handler.postDelayed({ if (!isFinishing) finish() }, 1200)
     }
@@ -323,11 +358,60 @@ class CallSessionActivity : AppCompatActivity() {
      */
     private fun updateConnectionStatus() {
         if (ended) return
+        if (mediaEngine == "livekit") {
+            when {
+                !startedMedia -> status("Preparazione media...")
+                LiveKitMediaSession.error != null -> status("Errore: ${LiveKitMediaSession.error}")
+                LiveKitMediaSession.reconnecting -> status("Riconnessione in corso...")
+                !LiveKitMediaSession.connected -> status("Connessione a LiveKit in corso...")
+                callType == "ambient" && role == "admin" && !LiveKitMediaSession.remoteAudioReceived ->
+                    status("Connessa, attesa traccia audio del figlio")
+                else -> status("Connessa · Microfono attivo")
+            }
+            return
+        }
         when {
             !startedMedia -> status("Preparazione media...")
             !iceConnected -> status("Connessione in corso (ICE...)")
             callType == "ambient" && role == "admin" && !remoteAudioReceived -> status("Connessione stabile, attesa traccia audio del figlio")
             else -> status("Connessa · Microfono attivo")
+        }
+    }
+
+    /** Sincronizza UI e renderer video con lo stato della sessione LiveKit. */
+    private fun syncLiveKitUI() {
+        if (startedAtMs == 0L && LiveKitMediaSession.startedMedia) {
+            startedAtMs = System.currentTimeMillis()
+            controlsBox?.visibility = View.VISIBLE
+            refreshControlButtons()
+        }
+        if (LiveKitMediaSession.startedMedia) updateConnectionStatus()
+        if (callType != "video") return
+
+        val egl = lkEglBase ?: livekit.org.webrtc.EglBase.create().also { lkEglBase = it }
+        val ctx = egl.eglBaseContext
+        // Anteprima video locale
+        val lv = LiveKitMediaSession.localVideoTrack
+        if (lv != null && lkLocalRenderer == null) {
+            lkLocalRenderer = livekit.org.webrtc.SurfaceViewRenderer(this).apply {
+                init(ctx, null)
+                setMirror(true)
+                setZOrderMediaOverlay(true)
+            }
+            localContainer?.addView(lkLocalRenderer, FrameLayout.LayoutParams(-1, -1))
+            lkLocalRenderer?.let { lv.addRenderer(it) }
+        }
+        // Video remoto
+        for (track in LiveKitMediaSession.remoteVideoTracks) {
+            if (lkRemoteRenderer == null) {
+                lkRemoteRenderer = livekit.org.webrtc.SurfaceViewRenderer(this).apply { init(ctx, null) }
+                remoteContainer?.addView(lkRemoteRenderer, FrameLayout.LayoutParams(-1, -1))
+            }
+            val r = lkRemoteRenderer ?: continue
+            if (!sunkLkRemoteTracks.contains(track)) {
+                track.addRenderer(r)
+                sunkLkRemoteTracks.add(track)
+            }
         }
     }
     /**
@@ -414,17 +498,28 @@ class CallSessionActivity : AppCompatActivity() {
     }
 
     private fun toggleMute() {
-        val track = CallMediaSession.localAudioTrack ?: return
-        audioMuted = !audioMuted
-        track.setEnabled(!audioMuted)
+        if (mediaEngine == "livekit") {
+            if (callType == "ambient" && role == "admin") return
+            audioMuted = !audioMuted
+            LiveKitMediaSession.updateAudioMuted(audioMuted)
+        } else {
+            val track = CallMediaSession.localAudioTrack ?: return
+            audioMuted = !audioMuted
+            track.setEnabled(!audioMuted)
+        }
         refreshControlButtons()
         status(if (audioMuted) "Microfono disattivato localmente." else "Microfono riattivato.")
     }
 
     private fun toggleVideo() {
-        val track = CallMediaSession.localVideoTrack ?: return
-        videoHidden = !videoHidden
-        track.setEnabled(!videoHidden)
+        if (mediaEngine == "livekit") {
+            videoHidden = !videoHidden
+            LiveKitMediaSession.updateVideoHidden(videoHidden)
+        } else {
+            val track = CallMediaSession.localVideoTrack ?: return
+            videoHidden = !videoHidden
+            track.setEnabled(!videoHidden)
+        }
         localContainer?.visibility = if (videoHidden) View.INVISIBLE else View.VISIBLE
         refreshControlButtons()
         status(if (videoHidden) "Camera nascosta localmente." else "Camera riattivata.")

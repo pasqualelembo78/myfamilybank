@@ -23,6 +23,11 @@ os.environ["TURN_TTL_SECONDS"] = "3600"
 os.environ["FCM_SERVICE_ACCOUNT_JSON"] = ""
 os.environ["FCM_PROJECT_ID"] = ""
 os.environ["FCM_SERVER_KEY"] = ""
+os.environ["MEDIA_ENGINE"] = "livekit"
+os.environ["LIVEKIT_API_KEY"] = "APItestkey123"
+os.environ["LIVEKIT_API_SECRET"] = "test-livekit-secret-32-chars-minimum!"
+os.environ["LIVEKIT_PUBLIC_URL"] = "wss://www.myfamilybank.it/livekit"
+os.environ["LIVEKIT_ADMIN_URL"] = "http://127.0.0.1:1"
 
 import pytest
 from fastapi.testclient import TestClient

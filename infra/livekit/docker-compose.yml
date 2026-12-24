@@ -1,0 +1,29 @@
+# LiveKit self-hosted (v1.14.1) + Redis dedicato (7.4.2-alpine).
+# Chiavi API in .env (non committato); copiare da .env.example e generare con:
+#   docker run --rm --entrypoint /livekit-server livekit/livekit-server:v1.14.1 generate-keys
+services:
+  livekit:
+    image: livekit/livekit-server:v1.14.1
+    # host networking: evita conflitti con UFW FORWARD DROP / NAT docker0 e
+    # consente al server RTC di annunciare direttamente l'IP pubblico del VPS.
+    network_mode: host
+    command: ["--config", "/etc/livekit/livekit.yaml", "--keys", "${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}"]
+    volumes:
+      - ./livekit.yaml:/etc/livekit/livekit.yaml:ro
+      - /etc/myfamilybank/turn_secret:/etc/myfamilybank/turn_secret:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4.2-alpine
+    # Porta 6380 sul loopback, separata dal Redis esistente su 6379.
+    ports:
+      - "127.0.0.1:6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped

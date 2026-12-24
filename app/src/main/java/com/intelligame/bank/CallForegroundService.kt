@@ -17,6 +17,8 @@ class CallForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val callId = intent?.getIntExtra("call_id", 0) ?: 0
         val type = intent?.getStringExtra("call_type") ?: "audio"
+        val engine = intent?.getStringExtra("media_engine") ?: "webrtc"
+        val livekitUrl = intent?.getStringExtra("livekit_url") ?: ""
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val fgsType = if (type == "video")
@@ -33,11 +35,16 @@ class CallForegroundService : Service() {
             AppLog.e("CALL", "FGS avvio fallito: ${e.message}", e)
             stopSelf()
         }
-        // Il service possiede la sessione media (CallMediaSession):
-        // la crea dal call_id/call_type dell'intent e dal ruolo.
+        // Il service possiede la sessione media: sceglie il motore
+        // comunicato dal backend (/calls/config), mantenendo WebRTC
+        // come fallback senza ricompilare l'app.
         if (callId > 0) {
             val role = if (SessionManager.isAdmin()) "admin" else "child"
-            CallMediaSession.start(this, callId, type, role)
+            if (engine == "livekit" && livekitUrl.isNotBlank()) {
+                LiveKitMediaSession.start(this, callId, type, role, livekitUrl)
+            } else {
+                CallMediaSession.start(this, callId, type, role)
+            }
         }
         return START_NOT_STICKY
     }
@@ -70,11 +77,14 @@ class CallForegroundService : Service() {
         private const val CHANNEL_ID = "mfb_call_active"
         private const val NOTIFICATION_ID = 4401
 
-        fun start(context: Context, callId: Int, type: String) {
-            AppLog.i("CALL", "start FGS: callId=$callId type=$type")
+        fun start(context: Context, callId: Int, type: String,
+                  engine: String = "webrtc", livekitUrl: String = "") {
+            AppLog.i("CALL", "start FGS: callId=$callId type=$type engine=$engine")
             val i = Intent(context, CallForegroundService::class.java)
                 .putExtra("call_id", callId)
                 .putExtra("call_type", type)
+                .putExtra("media_engine", engine)
+                .putExtra("livekit_url", livekitUrl)
             ContextCompat.startForegroundService(context, i)
         }
 

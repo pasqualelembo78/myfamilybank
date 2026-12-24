@@ -52,6 +52,15 @@ JWT_SECRET = os.environ.get("JWT_SECRET", "")
 JWT_TTL_MIN = int(os.environ.get("JWT_TTL_MIN", "43200"))
 PUBLIC_API_BASE = os.environ.get("PUBLIC_API_BASE", "https://www.myfamilybank.it/api")
 APP_ENV = os.environ.get("APP_ENV", "production").lower()
+# Motore multimediale: "livekit" è il predefinito; "webrtc" è il
+# fallback (senza ricompilare le app) per test/rollback.
+MEDIA_ENGINE = os.environ.get("MEDIA_ENGINE", "livekit").strip().lower()
+if MEDIA_ENGINE not in ("livekit", "webrtc"):
+    raise RuntimeError("MEDIA_ENGINE deve essere 'livekit' o 'webrtc'")
+LIVEKIT_API_KEY = os.environ.get("LIVEKIT_API_KEY", "").strip()
+LIVEKIT_API_SECRET = os.environ.get("LIVEKIT_API_SECRET", "").strip()
+LIVEKIT_PUBLIC_URL = os.environ.get("LIVEKIT_PUBLIC_URL", "wss://myfamilybank.it")
+LIVEKIT_TOKEN_TTL_SECONDS = max(60, int(os.environ.get("LIVEKIT_TOKEN_TTL_SECONDS", "3600")))
 if not JWT_SECRET or JWT_SECRET == "change-me" or (APP_ENV != "dev" and len(JWT_SECRET) < 24):
     raise RuntimeError("JWT_SECRET mancante o insicuro. Imposta JWT_SECRET in backend/.env")
 PHOTO_DIR = BASE / "data" / "photos"
@@ -547,6 +556,26 @@ class CallConsent(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
+class MediaToken(Base):
+    """Token LiveKit temporanei emessi esclusivamente dal backend.
+
+    Ogni token è associato all'utente/famiglia e (se presente) alla
+    chiamata di riferimento. La revoca è possibile solo tramite il
+    backend (es. quando la chiamata termina).
+    """
+    __tablename__ = "media_tokens"
+    id = Column(Integer, primary_key=True)
+    jti = Column(String, unique=True, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    family_id = Column(Integer, ForeignKey("families.id", ondelete="CASCADE"), nullable=False)
+    call_id = Column(Integer, ForeignKey("call_sessions.id", ondelete="SET NULL"), nullable=True)
+    kind = Column(String(16), nullable=False)  # audio|video|ambient
+    revoked = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+
+
+
 # ───────────────────────── MyFamily Chat ─────────────────────────
 
 class ChatConversation(Base):
@@ -982,13 +1011,20 @@ def expire_calls(db: Session, family_id: int | None = None):
     q = select(CallSession).where(CallSession.status.in_(["pending", "accepted"]))
     if family_id:
         q = q.where(CallSession.family_id == family_id)
+    ended_ids = []
     for c in db.execute(q).scalars().all():
         if c.status == "pending" and c.expires_at <= now:
             c.status = "expired"; c.ended_at = now
+            ended_ids.append(c.id)
+            db.flush()
         elif c.status == "accepted":
             start = c.accepted_at or c.created_at
             if (now - start).total_seconds() > c.max_seconds + 30:
                 c.status = "ended"; c.ended_at = now
+                ended_ids.append(c.id)
+                db.flush()
+    if ended_ids:
+        revoke_media_tokens_for_call(db, ended_ids)
 
 def visible_child_ids(db: Session, auth: Auth) -> list[int]:
     if auth.is_admin:
@@ -5052,6 +5088,211 @@ def _ice_servers(user_id: int | None = None):
     return servers
 
 
+# ───────────────────────── LiveKit tokens (backend-only) ─────────────────────────
+
+def _require_livekit_keys() -> None:
+    if not LIVEKIT_API_KEY or not LIVEKIT_API_SECRET:
+        raise RuntimeError("LIVEKIT_API_KEY / LIVEKIT_API_SECRET non configurati nel backend/.env")
+
+
+def livekit_room_name(family_id: int, call_id: int) -> str:
+    """Nome room determinístico e isolato per famiglia/chiamata."""
+    return f"mfb-{family_id}-{call_id}"
+
+
+def livekit_delete_room(room: str) -> bool:
+    """Cancella una room LiveKit (revoca effettiva di tutte le sessioni attive)."""
+    if not LIVEKIT_API_KEY or not LIVEKIT_API_SECRET:
+        return False
+    lk_admin_base = os.environ.get("LIVEKIT_ADMIN_URL", "http://127.0.0.1:7880")
+    url = urllib.parse.urljoin(lk_admin_base.rstrip("/") + "/",
+                               "twirp/livekit.RoomService/DeleteRoom")
+    now = int(time.time())
+    admin_jwt = jwt.encode({
+        "iss": LIVEKIT_API_KEY,
+        "sub": "myfamilybank-backend",
+        "iat": now,
+        "nbf": now,
+        "exp": now + 60,
+        "video": {"roomCreate": True, "roomAdmin": True},
+    }, LIVEKIT_API_SECRET, algorithm="HS256")
+    req = urllib.request.Request(
+        url, data=json.dumps({"room": room}).encode(),
+        headers={"Authorization": f"Bearer {admin_jwt}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return 200 <= resp.status < 300
+    except Exception as exc:
+        # La revoca lato DB è già avvenuta; il room viene comunque chiuso
+        # all'uscita degli ultimi partecipanti o allo scadere dei token.
+        print(f"[livekit] DeleteRoom failed for {room}: {exc}")
+        return False
+
+
+def create_livekit_token(user, kind: str, call_id: int | None = None,
+                         family_id: int | None = None,
+                         ttl_seconds: int | None = None) -> tuple[str, str, str, datetime]:
+    """Crea un token LiveKit (JWT HS256) temporaneo, firmato con le chiavi
+    del server LiveKit (esclusivamente da backend).
+
+    Grant minimi per ruolo/tipo: l'admin in ascolto ambientale può solo
+    sottoscrivere (canPublish=False), gli altri partecipanti pubblicano
+    solo le sorgenti necessarie (microfono / camera).
+    """
+    _require_livekit_keys()
+    now = int(time.time())
+    ttl = ttl_seconds if ttl_seconds is not None else LIVEKIT_TOKEN_TTL_SECONDS
+    jti = uuid.uuid4().hex
+    fid = family_id if family_id is not None else user.family_id
+    room = livekit_room_name(fid, call_id) if call_id is not None else f"mfb-{fid}-{uuid.uuid4().hex[:8]}"
+    identity = f"{user.role}:{user.id}"
+    is_ambient_listener = (kind == "ambient" and user.role == "admin")
+    can_publish = not is_ambient_listener
+    sources = ["microphone"] if kind in ("audio", "ambient") else ["microphone", "camera"]
+    if not can_publish:
+        sources = []
+    claims = {
+        "iss": LIVEKIT_API_KEY,
+        "sub": identity,
+        "identity": identity,
+        "name": user.name,
+        "iat": now,
+        "nbf": now,
+        "exp": now + ttl,
+        "jti": jti,
+        "metadata": json.dumps({
+            "family_id": fid,
+            "user_id": user.id,
+            "call_id": call_id,
+            "kind": kind,
+            "engine": "livekit",
+        }),
+        "video": {
+            "room": room,
+            "roomJoin": True,
+            "canPublish": can_publish,
+            "canSubscribe": True,
+            "canPublishData": False,
+            "canPublishSources": sources,
+        },
+    }
+    token = jwt.encode(claims, LIVEKIT_API_SECRET, algorithm="HS256")
+    expires_at = datetime.utcnow() + timedelta(seconds=ttl)
+    return token, jti, room, expires_at
+
+
+def revoke_media_tokens_for_call(db: Session, call_ids) -> int:
+    """Revoca (soft-delete) tutti i token LiveKit associati a una chiamata
+    e cancella la room LiveKit corrispondente."""
+    if isinstance(call_ids, int):
+        call_ids = [call_ids]
+    total = 0
+    rooms = set()
+    for cid in call_ids:
+        stmt = select(MediaToken).where(
+            MediaToken.call_id == cid,
+            MediaToken.revoked.is_(False),
+        )
+        rows = db.execute(stmt).scalars().all()
+        for r in rows:
+            r.revoked = True
+            rooms.add(livekit_room_name(r.family_id, cid))
+        total += len(rows)
+    if total:
+        db.commit()
+    for room in rooms:
+        livekit_delete_room(room)
+    return total
+
+
+class MediaTokenRequest(BaseModel):
+    call_id: int | None = None
+    kind: str | None = None
+
+
+class MediaTokenRevokeRequest(BaseModel):
+    call_id: int | None = None
+    jti: str | None = None
+
+
+@app.get("/media/engine")
+def media_engine_info(auth: Auth = Depends(current_auth)):
+    return {
+        "media_engine": MEDIA_ENGINE,
+        "livekit_url": LIVEKIT_PUBLIC_URL if MEDIA_ENGINE == "livekit" else None,
+        "webrtc": True,  # WebRTC resta implementato come fallback
+    }
+
+
+@app.post("/media/token")
+def create_media_token(payload: MediaTokenRequest, auth: Auth = Depends(current_auth),
+                       db: Session = Depends(get_db)):
+    if LIVEKIT_API_KEY == "" or LIVEKIT_API_SECRET == "":
+        raise HTTPException(503, "Motore LiveKit non abilitato: LIVEKIT_API_KEY/SECRET mancanti")
+    kind = payload.kind or "audio"
+    if kind not in ("audio", "video", "ambient"):
+        raise HTTPException(400, "Tipo non valido (audio|video|ambient)")
+    if payload.call_id is not None:
+        c = db.execute(select(CallSession).where(
+            CallSession.id == payload.call_id,
+            CallSession.family_id == auth.family_id,
+        )).scalar_one_or_none()
+        if c is None:
+            raise HTTPException(404, "Chiamata non trovata")
+        # Solo l'admin della famiglia o il figlio destinatario della chiamata
+        # possono ottenere un token per quella chiamata.
+        if not auth.is_admin and c.child_id not in visible_child_ids(db, auth):
+            raise HTTPException(403, "Non autorizzato per questa chiamata")
+    user = db.get(User, auth.user_id)
+    if user is None:
+        raise HTTPException(401, "Utente non disponibile")
+    token, jti, room, expires_at = create_livekit_token(
+        user, kind, call_id=payload.call_id, family_id=auth.family_id)
+    mt = MediaToken(
+        jti=jti, user_id=user.id, family_id=auth.family_id,
+        call_id=payload.call_id, kind=kind, revoked=False,
+        created_at=datetime.utcnow(), expires_at=expires_at,
+    )
+    db.add(mt)
+    audit(db, auth, "media.token.create", str(payload.call_id or ""),
+          {"kind": kind, "room": room, "jti": jti})
+    db.commit()
+    return {
+        "token": token,
+        "jti": jti,
+        "room": room,
+        "expires_at": expires_at.isoformat() + "Z",
+        "media_engine": "livekit",
+    }
+
+
+@app.post("/media/tokens/revoke")
+def revoke_media_tokens(payload: MediaTokenRevokeRequest, auth: Auth = Depends(current_auth),
+                        db: Session = Depends(get_db)):
+    stmt = select(MediaToken).where(
+        MediaToken.family_id == auth.family_id,
+        MediaToken.revoked.is_(False),
+    )
+    if payload.call_id is not None:
+        stmt = stmt.where(MediaToken.call_id == payload.call_id)
+    elif payload.jti is not None:
+        stmt = stmt.where(MediaToken.jti == payload.jti)
+    rows = db.execute(stmt).scalars().all()
+    rooms = set()
+    for r in rows:
+        r.revoked = True
+        if r.call_id is not None:
+            rooms.add(livekit_room_name(r.family_id, r.call_id))
+    audit(db, auth, "media.token.revoke", str(payload.call_id or payload.jti or ""),
+          {"revoked": len(rows)})
+    db.commit()
+    for room in rooms:
+        livekit_delete_room(room)
+    return {"revoked": len(rows)}
+
+
 @app.get("/calls/config")
 def calls_config(db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
     ids = visible_child_ids(db, auth)
@@ -5064,6 +5305,10 @@ def calls_config(db: Session = Depends(get_db), auth: Auth = Depends(current_aut
         "consent_mode": "one_time",
         "one_time_consent_active": any(call_can_auto_accept(consent, t) for t in ("audio", "ambient", "video")),
         "recording": False,
+        # Motore multimediale predefinito: livekit (LiveKit self-hosted)
+        # oppure webrtc (fallback senza ricompilare le app).
+        "media_engine": MEDIA_ENGINE,
+        "livekit_url": LIVEKIT_PUBLIC_URL if MEDIA_ENGINE == "livekit" else None,
     }
 
 
@@ -5115,6 +5360,7 @@ def set_call_consent(payload: CallConsentIn, db: Session = Depends(get_db),
             session.status = "ended"
             session.ended_at = now
             session.ended_by = auth.user_id
+            revoke_media_tokens_for_call(db, session.id)
             db.add(CallSignal(
                 call_id=session.id, family_id=auth.family_id,
                 sender_role=auth.role, kind="hangup", payload=""
@@ -5247,6 +5493,7 @@ def respond_call(call_id: int, payload: CallRespondIn, db: Session = Depends(get
             audit(db, auth, "call.accept", str(c.id))
         else:
             c.status = "rejected"; c.ended_at = now; c.ended_by = auth.user_id
+            revoke_media_tokens_for_call(db, c.id)
             notify(db, c.requested_by, "Chiamata rifiutata", f"Richiesta {c.type} rifiutata.", auth.family_id, kind="call_status",
                    data_extra={"call_id": c.id, "call_type": c.type, "call_status": "rejected"})
             audit(db, auth, "call.reject", str(c.id))
@@ -5258,6 +5505,7 @@ def respond_call(call_id: int, payload: CallRespondIn, db: Session = Depends(get
         if c.status not in ("pending","accepted"):
             raise HTTPException(409, "Chiamata non annullabile")
         c.status = "cancelled"; c.ended_at = now; c.ended_by = auth.user_id
+        revoke_media_tokens_for_call(db, c.id)
         child = db.get(Child, c.child_id)
         if child and child.user_id:
             notify(db, child.user_id, "Chiamata annullata", "Il genitore ha annullato la richiesta.", auth.family_id, kind="call_status",
@@ -5271,6 +5519,7 @@ def respond_call(call_id: int, payload: CallRespondIn, db: Session = Depends(get
         if c.status not in ("pending","accepted"):
             return call_public(c)
         c.status = "ended"; c.ended_at = now; c.ended_by = auth.user_id
+        revoke_media_tokens_for_call(db, c.id)
         # notify other side
         if auth.is_admin:
             child = db.get(Child, c.child_id)

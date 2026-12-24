@@ -195,7 +195,7 @@ def test_attachment_validation_authored_download_and_magic_bytes(client):
     )
     assert fake.status_code == 400
     assert client.post(
-        f"/chat/conversations/{cid}/messages", headers=auth(admin), json={"body": "x" * 3000}
+        f"/chat/conversations/{cid}/messages", headers=auth(admin), json={"body": "x" * 10001}
     ).status_code == 400
 
 

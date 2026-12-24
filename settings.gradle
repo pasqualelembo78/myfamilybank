@@ -11,6 +11,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // LiveKit Android SDK: audioswitch è distribuito via JitPack.
+        maven { url 'https://jitpack.io' }
     }
 }
 
