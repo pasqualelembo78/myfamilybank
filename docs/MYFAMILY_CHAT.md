@@ -46,3 +46,10 @@ Create via `Base.metadata.create_all`; indici aggiuntivi idempotenti in `_migrat
 - Dimensione massima allegato: 10 MB; corpo messaggio: 2000 caratteri; paginazione: 100 messaggi per richiesta.
 - Anteprima immagini e file: visualizzazione in app; apertura di file non immagine tramite `FileProvider` e app esterna compatibile.
 - Il gruppo famiglia viene creato una sola volta; le modifiche successive ai membri sono gestite dall'admin.
+
+## Funzioni future (da implementare)
+
+- **Gruppi pubblici / scoperta tra famiglie (opt-in)**: possibilità opzionale di cercare e contattare altri gruppi/utenti che hanno installato l’app, fuori dalla propria famiglia. Default: disattivato e nessuna visibilità pubblica.
+- **Modello opt-in e visibilità**: profilo/gruppo pubblico solo su scelta esplicita; ricerca, invito e adesione con regole di visibilità (pubblico/privato/su invito) e revoca immediata.
+- **Sicurezza e moderazione**: blocco/segnalazione utenti e gruppi, audit, limiti anti-abuso/spam; nessun contatto esterno senza consenso.
+- **Minori**: consenso/controllo del genitore obbligatorio prima di qualsiasi esposizione o contatto fuori famiglia; per account minori default sempre privato e non ricercabile.
