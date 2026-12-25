@@ -912,20 +912,15 @@ def _send_fcm_one(token: str, title: str, body: str, data: dict | None) -> str:
         access = _fcm_access_token()
         project = os.environ.get("FCM_PROJECT_ID", "").strip()
         if access and project:
+            data_payload = {str(k): str(v) for k, v in (data or {}).items()}
+            data_payload.setdefault("title", title)
+            data_payload.setdefault("body", body)
             payload = json.dumps({
                 "message": {
                     "token": token,
-                    "notification": {"title": title, "body": body},
-                    "data": {str(k): str(v) for k, v in (data or {}).items()},
+                    "data": data_payload,
                     "android": {
                         "priority": "HIGH",
-                        "notification": {
-                            "channel_id": "myfamilybank_alerts_v2",
-                            "sound": "default",
-                            "default_sound": True,
-                            "default_vibrate_timings": True,
-                            "notification_priority": "PRIORITY_HIGH",
-                        },
                     },
                 }
             }).encode()
@@ -947,16 +942,13 @@ def _send_fcm_one(token: str, title: str, body: str, data: dict | None) -> str:
         if not server_key:
             print("[FCM] skip: nessuna credenziale FCM configurata")
             return "skip"
+        data_payload = {str(k): str(v) for k, v in (data or {}).items()}
+        data_payload.setdefault("title", title)
+        data_payload.setdefault("body", body)
         payload = json.dumps({
             "to": token,
             "priority": "high",
-            "notification": {
-                "title": title, "body": body,
-                "channel_id": "myfamilybank_alerts_v2",
-                "sound": "default",
-                "android_channel_id": "myfamilybank_alerts_v2",
-            },
-            "data": data or {},
+            "data": data_payload,
         }).encode()
         req = urllib.request.Request(
             "https://fcm.googleapis.com/fcm/send", data=payload,
