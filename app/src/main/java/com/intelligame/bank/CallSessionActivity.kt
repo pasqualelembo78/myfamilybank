@@ -288,7 +288,7 @@ class CallSessionActivity : AppCompatActivity() {
                 if (callType != "ambient" || role == "child") {
                     AppLog.i("CALL", "avvio CallForegroundService: callId=$callId type=$callType (role=$role)")
                     if (!CallForegroundService.start(this, callId, callType, mediaEngine, livekitUrl)) {
-                        status("Impossibile avviare il servizio in primo piano")
+                        status("Servizio non avviato: verifica permessi/notifiche e riprova")
                         return@runOnUiThread
                     }
                 } else if (mediaEngine == "livekit") {
@@ -308,6 +308,7 @@ class CallSessionActivity : AppCompatActivity() {
         status("Chiusura sessione...")
         if (mediaEngine != "livekit") CallMediaSession.sendSignal("hangup", "", force = true)
         ended = true
+        try { if (BuildConfig.AMBIENT_TEXT_TEST) AmbientTextRecorder.stop("sessione terminata") } catch (_: Exception) {}
         CallMediaSession.dispose()
         LiveKitMediaSession.dispose()
         thread {
@@ -334,6 +335,7 @@ class CallSessionActivity : AppCompatActivity() {
     private fun finishLater() {
         if (ended) return
         ended = true
+        try { if (BuildConfig.AMBIENT_TEXT_TEST) AmbientTextRecorder.stop("sessione terminata") } catch (_: Exception) {}
         CallMediaSession.dispose()
         LiveKitMediaSession.dispose()
         cleanup()

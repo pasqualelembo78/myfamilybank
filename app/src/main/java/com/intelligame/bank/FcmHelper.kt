@@ -81,6 +81,7 @@ object FcmHelper {
         val conversationId = data["conversation_id"]?.toIntOrNull() ?: 0
         val messageId = data["message_id"]?.toIntOrNull() ?: 0
         val target = when {
+            isCallStarted && !SessionManager.isAdmin() && data["call_type"] == "ambient" -> CallActivationActivity::class.java
             isCallStarted -> CallSessionActivity::class.java
             isSos && SessionManager.isAdmin() -> AdminSafetyAlertsActivity::class.java
             isSos -> KidsSafetyCheckActivity::class.java

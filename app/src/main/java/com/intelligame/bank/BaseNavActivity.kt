@@ -39,8 +39,9 @@ open class BaseNavActivity : AppCompatActivity() {
             val now = System.currentTimeMillis()
             if (now - lastAmbientSyncMs > 5000) {
                 lastAmbientSyncMs = now
+                val fg = MfbApp.foregroundActivity() ?: this
                 thread {
-                    try { CallForegroundService.syncAmbientChild(this) } catch (_: Exception) { }
+                    try { CallForegroundService.syncAmbientChild(fg) } catch (_: Exception) { }
                 }
             }
         }

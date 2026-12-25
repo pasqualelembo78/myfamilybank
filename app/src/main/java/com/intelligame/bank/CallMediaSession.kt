@@ -28,6 +28,7 @@ object CallMediaSession {
     var startedMedia = false
     var ended = false
     var offerCreated = false
+    var error: String? = null
     var pendingSignals = mutableListOf<JSONObject>()
     var pendingIce = mutableListOf<IceCandidate>()
     val remoteVideoTracks = mutableListOf<VideoTrack>()
@@ -103,6 +104,7 @@ object CallMediaSession {
                 if (role == "admin") makeOffer() else sendSignal("ready", "{}")
                 drainPendingSignals()
             } catch (e: Exception) {
+                error = e.message ?: "Errore WebRTC"
                 AppLog.e("CALL", "CallMediaSession.start fallito: ${e.message}", e)
             }
         }
@@ -132,6 +134,7 @@ object CallMediaSession {
         startedMedia = false
         ended = false
         offerCreated = false
+        error = null
         pendingSignals.clear()
         pendingIce.clear()
         remoteVideoTracks.clear()

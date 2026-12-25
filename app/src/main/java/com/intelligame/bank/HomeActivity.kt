@@ -116,6 +116,11 @@ class HomeActivity : BaseNavActivity() {
         contentRoot.addView(balance)
         contentRoot.addView(chatTile(true))
         contentRoot.addView(logTile())
+        if (BuildConfig.AMBIENT_TEXT_TEST) {
+            contentRoot.addView(wideTile("📝", "Testo ambientale (test)", "Trascrizioni testuali per figlio/data", blue) {
+                startActivity(Intent(this, AmbientTextActivity::class.java))
+            })
+        }
 
         section("La tua famiglia", family)
         contentRoot.addView(wideTile("👨‍👩‍👧‍👦", "Famiglia", "Persone e profili", blue) {
@@ -150,6 +155,11 @@ class HomeActivity : BaseNavActivity() {
         contentRoot.addView(balance)
         contentRoot.addView(chatTile(false))
         contentRoot.addView(logTile())
+        if (BuildConfig.AMBIENT_TEXT_TEST) {
+            contentRoot.addView(wideTile("📝", "Testo ambientale (test)", "Trascrizioni testuali per figlio/data", blue) {
+                startActivity(Intent(this, AmbientTextActivity::class.java))
+            })
+        }
 
         section("Cosa vuoi fare oggi?", "Ogni piccolo passo è un grande traguardo!")
         contentRoot.addView(wideTile("🚀", "Attività", "Completa le missioni e guadagna MVC!", blue) {

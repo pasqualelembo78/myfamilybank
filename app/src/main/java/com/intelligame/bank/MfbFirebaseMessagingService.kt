@@ -21,15 +21,14 @@ class MfbFirebaseMessagingService : FirebaseMessagingService() {
         AppLog.i("FCM", "message kind= call_status= call_type= dataKeys=" + data.keys)
         FcmHelper.showNotification(applicationContext, title, body, data)
 
-        // Ascolto ambientale auto-accettato: prova ad avviare la sessione anche da push.
-        // Funziona solo se consenso/permesso microfono sono già presenti; altrimenti no-op.
+        // Ascolto ambientale auto-accettato: se l'app è in foreground avvia da Activity,
+        // altrimenti mostra una notifica interattiva (mai FGS microfono da background).
         if (kind == "call_status" && callStatus == "accepted" && callType == "ambient") {
-            thread(name = "mfb-fcm-ambient") {
-                try {
-                    CallForegroundService.syncAmbientChild(applicationContext)
-                } catch (e: Exception) {
-                    AppLog.e("FCM", "syncAmbientChild da push fallito: " + (e.message ?: ""), e)
-                }
+            val callId = data["call_id"]?.toIntOrNull() ?: 0
+            try {
+                CallForegroundService.onChildCallPush(applicationContext, callId, callType)
+            } catch (e: Exception) {
+                AppLog.e("FCM", "gestione push ambient fallita: " + (e.message ?: ""), e)
             }
         }
     }
