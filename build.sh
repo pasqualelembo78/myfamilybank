@@ -229,7 +229,7 @@ build_apks() {
     ( cd "$ROOT_DIR" && ./gradlew :app:testUserDebugUnitTest :app:testAdminDebugUnitTest --no-daemon )
 
     echo ">> Build APK debug (user + admin)..."
-    ( cd "$ROOT_DIR" && ./gradlew assembleUserDebug assembleAdminDebug --no-daemon )
+    ( cd "$ROOT_DIR" && FCM_ENABLED="${FCM_ENABLED:-true}" ./gradlew assembleUserDebug assembleAdminDebug --no-daemon )
 
     echo ">> Build APK release (user + admin)..."
     ( cd "$ROOT_DIR" && FCM_ENABLED="${FCM_ENABLED:-true}" ./gradlew assembleUserRelease assembleAdminRelease --no-daemon )

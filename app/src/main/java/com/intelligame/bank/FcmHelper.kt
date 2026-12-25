@@ -28,19 +28,38 @@ object FcmHelper {
     }
 
     fun registerToken(context: Context) {
-        if (!BuildConfig.FCM_ENABLED || !SessionManager.isLoggedIn(context)) return
-        FirebaseMessaging.getInstance().token.addOnSuccessListener { token -> sendToken(context, token) }
+        if (!BuildConfig.FCM_ENABLED) { AppLog.w("FCM", "registerToken saltato: FCM disabilitato nel build"); return }
+        if (!SessionManager.isLoggedIn(context)) return
+        runCatching {
+            FirebaseMessaging.getInstance().token
+                .addOnSuccessListener { token -> sendToken(context, token) }
+                .addOnFailureListener { e -> AppLog.e("FCM", "getToken fallito: ${e.message}", e) }
+        }.onFailure { e -> AppLog.e("FCM", "FirebaseMessaging non disponibile: ${e.message}", e) }
     }
 
     fun sendToken(context: Context, token: String) {
-        if (!BuildConfig.FCM_ENABLED || token.isBlank() || !SessionManager.isLoggedIn(context)) return
+        if (!BuildConfig.FCM_ENABLED) return
+        if (token.isBlank() || !SessionManager.isLoggedIn(context)) return
         thread {
             try {
-                ApiClient.postJson(context.applicationContext, "/devices/register",
+                val r = ApiClient.postJson(context.applicationContext, "/devices/register",
                     JSONObject().put("token", token).put("platform", "android"))
-            } catch (_: Exception) {
+                if (r.ok) {
+                    AppLog.i("FCM", "token registrato: ${token.take(12)}… code=${r.code}")
+                } else {
+                    AppLog.w("FCM", "registrazione token fallita: code=${r.code} ${r.body.take(300)}")
+                }
+            } catch (e: Exception) {
+                AppLog.e("FCM", "registrazione token errore: ${e.message}", e)
             }
         }
+    }
+
+    fun debugStatus(context: Context): String {
+        val notif = if (Build.VERSION.SDK_INT < 33) "n/d (<33)"
+        else if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) "OK"
+        else "negato"
+        return "FCM=${if (BuildConfig.FCM_ENABLED) "on" else "off"} · notif=$notif · user=${SessionManager.userName(context).ifBlank { "?" }}"
     }
 
     fun showNotification(context: Context, title: String, body: String, data: Map<String, String>) {

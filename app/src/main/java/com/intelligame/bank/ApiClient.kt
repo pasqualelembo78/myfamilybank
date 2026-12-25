@@ -9,6 +9,7 @@ import java.util.UUID
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.MultipartBody
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 
 object ApiClient {
     // Default: HTTPS via Apache reverse proxy (to configure). Fallback direct port for LAN/dev.
@@ -66,10 +67,13 @@ object ApiClient {
         val url = URL(base + path)
         try {
             val reqBuilder = Request.Builder().url(url)
+            val mediaType = contentType?.let { it.toMediaTypeOrNull() }
             val requestBody: RequestBody? = when {
                 multipart != null -> multipart
                 body != null && (method == "POST" || method == "PUT" || method == "PATCH") ->
-                    RequestBody.create(null, body)
+                    RequestBody.create(mediaType, body)
+                method == "POST" || method == "PUT" || method == "PATCH" ->
+                    RequestBody.create(mediaType, ByteArray(0))
                 else -> null
             }
             reqBuilder.method(method, requestBody)
@@ -81,7 +85,11 @@ object ApiClient {
             val response = ResilientHttpClient.client.newCall(reqBuilder.build()).execute()
             val code = response.code
             val text = response.body?.string() ?: ""
-            return ApiResult(code in 200..299, code, text)
+            val result = ApiResult(code in 200..299, code, text)
+            if (!result.ok) {
+                AppLog.w("API", "$method $path -> $code ${text.take(300)}")
+            }
+            return result
         } catch (e: Exception) {
             CrashlyticsHelper.recordNonFatal("api_network_error", e)
             AppLog.e("API", "${method} ${path} fallito: ${e.message}", e)

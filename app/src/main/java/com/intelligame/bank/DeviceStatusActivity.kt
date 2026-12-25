@@ -41,6 +41,17 @@ class DeviceStatusActivity : BaseNavActivity() {
         root.addView(permissionCard("Posizione", Manifest.permission.ACCESS_FINE_LOCATION, 101))
         root.addView(permissionCard("Microfono", Manifest.permission.RECORD_AUDIO, 102))
         root.addView(permissionCard("Fotocamera", Manifest.permission.CAMERA, 103))
+        root.addView(UiKit.section(this, "Notifiche"))
+        val notifBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        notifBox.addView(UiKit.row(this, "Stato", FcmHelper.debugStatus(this)))
+        root.addView(UiKit.card(this, notifBox))
+        root.addView(UiKit.button(this, "Attiva / aggiorna notifiche", "#1565C0") {
+            FcmHelper.ensureNotificationPermission(this)
+            FcmHelper.registerToken(this)
+            notifBox.removeAllViews()
+            notifBox.addView(UiKit.row(this, "Stato", FcmHelper.debugStatus(this)))
+            toast("Registrazione notifiche richiesta")
+        })
 
         root.addView(UiKit.section(this, "Consenso microfono e fotocamera"))
         consentBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
