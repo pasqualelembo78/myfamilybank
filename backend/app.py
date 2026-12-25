@@ -1218,8 +1218,17 @@ class MessageIn(BaseModel):
 
 
 class DeviceTokenIn(BaseModel):
-    token: str
+    token: str = ""
     platform: str = "android"
+    fcm_token: str = ""
+    registration_token: str = ""
+
+    def resolved_token(self) -> str:
+        for v in (self.token, self.fcm_token, self.registration_token):
+            t = (v or "").strip()
+            if t:
+                return t
+        return ""
 
 
 class CallRequestIn(BaseModel):
@@ -5073,8 +5082,9 @@ def get_rules(child_id: int | None = None, db: Session = Depends(get_db), auth: 
 
 @app.post("/devices/register")
 def register_device(payload: DeviceTokenIn, db: Session = Depends(get_db), auth: Auth = Depends(current_auth)):
-    tok = (payload.token or "").strip()
+    tok = payload.resolved_token()
     if not tok:
+        print(f"[FCM] /devices/register token mancante user_id={auth.user_id} keys=token/fcm_token/registration_token")
         raise HTTPException(400, "Token mancante")
     existing = db.execute(select(DeviceToken).where(DeviceToken.token == tok)).scalar_one_or_none()
     if existing:
