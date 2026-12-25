@@ -888,7 +888,8 @@ def _fcm_access_token() -> str:
             _fcm_access_cache["token"] = result["access_token"]
             _fcm_access_cache["expires"] = now + int(result.get("expires_in", 3600))
             return _fcm_access_cache["token"]
-        except Exception:
+        except Exception as e:
+            print('[FCM] access token error: ' + str(e))
             return ""
 
 
@@ -906,59 +907,105 @@ def notify(db: Session, user_id: int, title: str, body: str, family_id: int,
     return n
 
 
-def _send_fcm_one(token: str, title: str, body: str, data: dict | None):
-    access = _fcm_access_token()
-    project = os.environ.get("FCM_PROJECT_ID", "").strip()
-    if access and project:
-        payload = json.dumps({
-            "message": {
-                "token": token,
-                "notification": {"title": title, "body": body},
-                "data": {str(k): str(v) for k, v in (data or {}).items()},
-                "android": {
-                    "priority": "HIGH",
-                    "notification": {
-                        "channel_id": "myfamilybank_alerts_v2",
-                        "sound": "default",
-                        "default_sound": True,
-                        "default_vibrate_timings": True,
-                        "notification_priority": "PRIORITY_HIGH",
+def _send_fcm_one(token: str, title: str, body: str, data: dict | None) -> str:
+    try:
+        access = _fcm_access_token()
+        project = os.environ.get("FCM_PROJECT_ID", "").strip()
+        if access and project:
+            payload = json.dumps({
+                "message": {
+                    "token": token,
+                    "notification": {"title": title, "body": body},
+                    "data": {str(k): str(v) for k, v in (data or {}).items()},
+                    "android": {
+                        "priority": "HIGH",
+                        "notification": {
+                            "channel_id": "myfamilybank_alerts_v2",
+                            "sound": "default",
+                            "default_sound": True,
+                            "default_vibrate_timings": True,
+                            "notification_priority": "PRIORITY_HIGH",
+                        },
                     },
-                },
-            }
+                }
+            }).encode()
+            req = urllib.request.Request(
+                "https://fcm.googleapis.com/v1/projects/" + urllib.parse.quote(project) + "/messages:send",
+                data=payload,
+                headers={"Authorization": "Bearer " + access, "Content-Type": "application/json"})
+            try:
+                urllib.request.urlopen(req, timeout=10).read()
+                return "ok"
+            except urllib.error.HTTPError as e:
+                err = e.read().decode("utf-8", "ignore")
+                if e.code in (400, 404) and any(x in err for x in ("UNREGISTERED", "INVALID_ARGUMENT", "NOT_FOUND")):
+                    print(f"[FCM] token invalido ({e.code}): {err[:220]}")
+                    return "invalid"
+                print(f"[FCM] v1 send failed code={e.code} body={err[:300]}")
+                return "error"
+        server_key = os.environ.get("FCM_SERVER_KEY", "").strip()
+        if not server_key:
+            print("[FCM] skip: nessuna credenziale FCM configurata")
+            return "skip"
+        payload = json.dumps({
+            "to": token,
+            "priority": "high",
+            "notification": {
+                "title": title, "body": body,
+                "channel_id": "myfamilybank_alerts_v2",
+                "sound": "default",
+                "android_channel_id": "myfamilybank_alerts_v2",
+            },
+            "data": data or {},
         }).encode()
         req = urllib.request.Request(
-            f"https://fcm.googleapis.com/v1/projects/{urllib.parse.quote(project)}/messages:send",
-            data=payload,
-            headers={"Authorization": f"Bearer {access}", "Content-Type": "application/json"})
-        urllib.request.urlopen(req, timeout=10).read()
-        return
-    server_key = os.environ.get("FCM_SERVER_KEY", "").strip()
-    if not server_key:
-        return
-    payload = json.dumps({
-        "to": token,
-        "priority": "high",
-        "notification": {
-            "title": title, "body": body,
-            "channel_id": "myfamilybank_alerts_v2",
-            "sound": "default",
-            "android_channel_id": "myfamilybank_alerts_v2",
-        },
-        "data": data or {},
-    }).encode()
-    req = urllib.request.Request(
-        "https://fcm.googleapis.com/fcm/send", data=payload,
-        headers={"Authorization": f"key={server_key}", "Content-Type": "application/json"})
-    urllib.request.urlopen(req, timeout=10).read()
+            "https://fcm.googleapis.com/fcm/send", data=payload,
+            headers={"Authorization": "key=" + server_key, "Content-Type": "application/json"})
+        try:
+            raw = urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "ignore")
+            parsed = json.loads(raw) if raw else {}
+            if parsed.get("failure") == 1:
+                results = parsed.get("results") or []
+                err = (results[0] or {}).get("error", "") if results else ""
+                if err in ("NotRegistered", "InvalidRegistration", "MismatchSenderId"):
+                    print(f"[FCM] token legacy invalido: {err}")
+                    return "invalid"
+                print(f"[FCM] legacy send failure: {raw[:300]}")
+                return "error"
+            return "ok"
+        except urllib.error.HTTPError as e:
+            err = e.read().decode("utf-8", "ignore")
+            print(f"[FCM] legacy send failed code={e.code} body={err[:300]}")
+            return "error"
+    except Exception as e:
+        print(f"[FCM] send exception: {e}")
+        return "error"
+
+
+def _push_to_user_async(user_id: int, token: str, title: str, body: str, data: dict | None):
+    res = _send_fcm_one(token, title, body, data)
+    if res == "invalid":
+        try:
+            db = SessionLocal()
+            try:
+                db.execute(delete(DeviceToken).where(DeviceToken.token == token))
+                db.commit()
+                print(f"[FCM] token invalido rimosso user_id={user_id}")
+            finally:
+                db.close()
+        except Exception as e:
+            print(f"[FCM] cleanup token fallito: {e}")
+    elif res == "error":
+        print(f"[FCM] push errore user_id={user_id} token={token[:12]}...")
 
 
 def push_to_user(db: Session, user_id: int, title: str, body: str, data: dict | None = None):
     tokens = db.execute(select(DeviceToken.token).where(DeviceToken.user_id == user_id)).scalars().all()
     if not tokens:
+        print(f"[FCM] nessun token per user_id={user_id} kind={(data or {}).get('kind', '')}")
         return
     for tok in tokens:
-        threading.Thread(target=_send_fcm_one, args=(tok, title, body, data), daemon=True).start()
+        threading.Thread(target=_push_to_user_async, args=(user_id, tok, title, body, data), daemon=True).start()
 
 
 def call_public(c: CallSession) -> dict:

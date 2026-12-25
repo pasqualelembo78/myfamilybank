@@ -65,6 +65,11 @@ object FcmHelper {
     fun showNotification(context: Context, title: String, body: String, data: Map<String, String>) {
         if (!BuildConfig.FCM_ENABLED) return
         createChannel(context)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            AppLog.w("FCM", "notifica saltata: permesso POST_NOTIFICATIONS negato title=")
+            return
+        }
         val kind = data["kind"] ?: ""
         val isCall = kind == "call_request" || kind == "call_status"
         val isCallStarted = isCall && data["call_status"] == "accepted"
@@ -129,7 +134,11 @@ object FcmHelper {
             .build()
         try {
             NotificationManagerCompat.from(context).notify(notificationId, notification)
-        } catch (_: SecurityException) {
+            AppLog.i("FCM", "notifica mostrata id= kind= title=")
+        } catch (e: SecurityException) {
+            AppLog.e("FCM", "notifica bloccata da permesso: " + (e.message ?: ""), e)
+        } catch (e: Exception) {
+            AppLog.e("FCM", "notify fallita: " + (e.message ?: ""), e)
         }
     }
 
