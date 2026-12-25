@@ -92,6 +92,7 @@ class CallForegroundService : Service() {
     companion object {
         private const val CHANNEL_ID = "mfb_call_active"
         private const val NOTIFICATION_ID = 4401
+        private const val ACTION_ID = 4402
         @Volatile var activeCallId: Int = 0
         @Volatile var activeType: String = ""
         @Volatile var activeRole: String = ""
@@ -108,8 +109,46 @@ class CallForegroundService : Service() {
                 ContextCompat.startForegroundService(context, i)
                 true
             } catch (e: Exception) {
-                AppLog.e("CALL", "start FGS fallito: ${e.message}; sessione media non avviata", e)
+                AppLog.e("CALL", "start FGS fallito: " + (e.message ?: "") + "; sessione media non avviata", e)
+                notifyStartBlocked(context, callId, type, e)
                 false
+            }
+        }
+
+        private fun notifyStartBlocked(context: Context, callId: Int, type: String, e: Exception) {
+            try {
+                val app = context.applicationContext
+                val mgr = app.getSystemService(NotificationManager::class.java) ?: return
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val ch = NotificationChannel("mfb_call_alerts", "Verifiche live", NotificationManager.IMPORTANCE_HIGH)
+                    mgr.createNotificationChannel(ch)
+                }
+                val open = Intent(app, CallSessionActivity::class.java)
+                    .putExtra("call_id", callId)
+                    .putExtra("call_type", type)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+                val pending = PendingIntent.getActivity(app, callId + 9000, open, flags)
+                val reason = when (e) {
+                    is android.app.ForegroundServiceStartNotAllowedException -> "Android ha bloccato l'avvio automatico in background"
+                    is SecurityException -> "Permesso/avvio servizio negato"
+                    else -> "Avvio automatico non riuscito"
+                }
+                val title = if (type == "ambient") "Ascolto ambientale pronto" else "Verifica live pronta"
+                val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(app, "mfb_call_alerts") else Notification.Builder(app)
+                val n = b.setSmallIcon(android.R.drawable.ic_menu_call)
+                    .setContentTitle(title)
+                    .setContentText(reason + ". Tocca per aprire e attivare.")
+                    .setStyle(Notification.BigTextStyle().bigText(reason + ". Tocca per aprire MyFamilyBank e attivare la verifica."))
+                    .setContentIntent(pending)
+                    .setAutoCancel(true)
+                    .setCategory(Notification.CATEGORY_CALL)
+                    .build()
+                mgr.notify(ACTION_ID + callId, n)
+                AppLog.w("CALL", "notifica azione manuale mostrata callId=" + callId + " reason=" + reason)
+            } catch (se: Exception) {
+                AppLog.e("CALL", "notifyStartBlocked fallita: " + (se.message ?: ""), se)
             }
         }
 
