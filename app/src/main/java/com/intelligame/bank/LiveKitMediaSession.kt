@@ -125,10 +125,25 @@ object LiveKitMediaSession {
                     val audioPub = local.audioTrackPublications.firstOrNull()?.first
                     localAudioPublished = micEnabled && audioPub != null && audioPub.kind == Track.Kind.AUDIO
                     AppLog.i("LIVEKIT", "setMicrophoneEnabled(true)=$micEnabled audioPub=${audioPub?.sid}/${audioPub?.kind} muted=${audioPub?.muted} confermata=$localAudioPublished")
-                    if (!localAudioPublished) {
-                        fail("Microfono LiveKit non pubblicato (setMicrophoneEnabled=$micEnabled, traccia audio assente)")
+                    if (!micEnabled) {
+                        fail("Microfono LiveKit non abilitato")
                         r.disconnect()
                         return@launch
+                    }
+                    if (!localAudioPublished) {
+                        AppLog.w("LIVEKIT", "pubblicazione microfono in attesa di conferma (room=${r.name})")
+                        scope.launch {
+                            kotlinx.coroutines.delay(8000)
+                            if (!ended && !localAudioPublished && LiveKitMediaSession.callId == callId) {
+                                val ap = room?.localParticipant?.audioTrackPublications?.firstOrNull()?.first
+                                localAudioPublished = ap != null && ap.kind == Track.Kind.AUDIO
+                                if (!localAudioPublished) {
+                                    fail("Microfono LiveKit non pubblicato (timeout conferma)")
+                                } else {
+                                    AppLog.i("LIVEKIT", "pubblicazione microfono confermata in ritardo sid=${ap?.sid}")
+                                }
+                            }
+                        }
                     }
                 } else {
                     localAudioPublished = false
